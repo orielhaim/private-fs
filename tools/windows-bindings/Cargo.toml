@@ -6,4 +6,4 @@ rust-version = "1.95"
 publish = false
 
 [dependencies]
-windows-bindgen = "=0.100"
+windows-bindgen = "=0.101"

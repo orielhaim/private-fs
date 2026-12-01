@@ -1,7 +1,6 @@
 #![allow(unsafe_code)]
 use super::*;
 use bindings::*;
-use security::bool_result;
 use std::{
     mem::size_of,
     os::windows::{
@@ -56,9 +55,9 @@ fn reparse_and_directory_replacement_stress() {
     crate::stress::redirect(&dir, &temp.path().join("private"), &outside_root);
 }
 fn world() -> Sid {
-    let mut bytes = 68;
-    let mut storage = vec![0u32; 17];
-    // SAFETY: the documented maximum SID allocation is 68 bytes, DWORD-aligned.
+    let mut storage = [0u32; SECURITY_MAX_SID_SIZE as usize / size_of::<u32>()];
+    let mut bytes = size_of_val(&storage) as u32;
+    // SAFETY: the buffer is DWORD-aligned and can hold the largest SID.
     bool_result(unsafe {
         CreateWellKnownSid(
             WinWorldSid,
@@ -107,7 +106,7 @@ fn set_acl(handle: impl AsHandle, entries: &[(&Sid, u32, u32)], protected: bool)
                 ptr::null_mut(),
                 ptr::null_mut(),
                 raw,
-                ptr::null()
+                ptr::null_mut()
             ),
             0
         );
@@ -137,7 +136,7 @@ fn junction(handle: impl AsHandle, target: &Path) {
         DeviceIoControl(
             handle.as_handle().as_raw_handle(),
             FSCTL_SET_REPARSE_POINT as u32,
-            buffer.as_ptr().cast(),
+            buffer.as_mut_ptr().cast(),
             buffer.len() as u32,
             ptr::null_mut(),
             0,
@@ -326,15 +325,7 @@ fn namespace_replacement_after_validation_keeps_the_original_parent() {
     .join()
     .unwrap();
     // This is the same publication-independent create sequence used by create.
-    let handle = nt::open_file(
-        &parent,
-        leaf,
-        FILE_CREATE as u32,
-        Some(&dir.user),
-        true,
-        false,
-    )
-    .unwrap();
+    let handle = nt::open_file(&parent, leaf, FILE_CREATE, Some(&dir.user), true, false).unwrap();
     let id = nt::validate(&handle, false, None, &dir.user).unwrap();
     let mut file = PrivateFile {
         file: handle.into(),
@@ -478,8 +469,8 @@ fn empty_and_null_dacls_and_inheritable_aces_are_rejected() {
                 DACL_SECURITY_INFORMATION as u32 | PROTECTED_DACL_SECURITY_INFORMATION,
                 ptr::null_mut(),
                 ptr::null_mut(),
-                ptr::null(),
-                ptr::null(),
+                ptr::null_mut(),
+                ptr::null_mut(),
             )
         },
         0
@@ -508,12 +499,15 @@ fn unpaired_utf16_names_are_not_lossily_converted() {
 #[test]
 fn enumeration_spans_native_buffers_and_owns_each_scan_cursor() {
     let (_temp, dir) = fixture();
+    assert!(dir.entries().unwrap().is_empty());
     let mut expected = Vec::new();
     for n in 0..300 {
         let name = format!("entry-{n:03}-{}", "x".repeat(180));
         dir.create(&name).unwrap();
         expected.push(std::ffi::OsString::from(name));
     }
+    dir.create("z").unwrap();
+    expected.push("z".into());
     for _ in 0..2 {
         let mut names = dir.entries().unwrap();
         names.sort();

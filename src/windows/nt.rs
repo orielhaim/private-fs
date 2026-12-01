@@ -2,75 +2,88 @@
 #![allow(unsafe_code)]
 use super::{
     bindings::*,
+    bool_result,
     security::{self, Descriptor, Sid},
 };
 use crate::{Error, Result};
 use std::{
-    ffi::OsStr,
+    ffi::{OsStr, OsString},
     io,
-    mem::size_of,
+    mem::{offset_of, size_of},
     os::windows::{
-        ffi::OsStrExt,
-        io::{AsHandle, AsRawHandle, FromRawHandle, OwnedHandle},
+        ffi::{OsStrExt, OsStringExt},
+        io::{AsHandle, AsRawHandle, BorrowedHandle, FromRawHandle, OwnedHandle},
     },
     ptr,
 };
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct Identity {
-    volume: u64,
-    id: [u8; 16],
-}
-
-pub(super) fn open(
+pub(super) fn open_directory(
     parent: Option<&OwnedHandle>,
     name: &OsStr,
-    directory: bool,
-    disposition: u32,
+    disposition: i32,
     user: Option<&Sid>,
 ) -> Result<OwnedHandle> {
-    open_access(parent, name, directory, disposition, user, None)
+    if name.is_empty() {
+        return Err(Error::InvalidRelativePath);
+    }
+    let access = if disposition == FILE_OPEN {
+        (FILE_LIST_DIRECTORY | FILE_READ_ATTRIBUTES | READ_CONTROL | SYNCHRONIZE) as u32
+    } else {
+        FILE_ALL_ACCESS as u32
+    };
+    open_access(
+        parent.map(AsHandle::as_handle),
+        name,
+        true,
+        disposition,
+        user,
+        access,
+    )
 }
 pub(super) fn open_file(
     parent: &OwnedHandle,
     name: &OsStr,
-    disposition: u32,
+    disposition: i32,
     user: Option<&Sid>,
     writable: bool,
     deleting: bool,
 ) -> Result<OwnedHandle> {
     let access = (FILE_READ_DATA | FILE_READ_ATTRIBUTES | READ_CONTROL | SYNCHRONIZE) as u32
         | if writable { FILE_WRITE_DATA as u32 } else { 0 }
-        | if deleting || disposition != FILE_OPEN as u32 {
+        | if deleting || disposition != FILE_OPEN {
             DELETE as u32
         } else {
             0
         };
-    open_access(Some(parent), name, false, disposition, user, Some(access))
+    open_access(
+        Some(parent.as_handle()),
+        name,
+        false,
+        disposition,
+        user,
+        access,
+    )
 }
 fn open_access(
-    parent: Option<&OwnedHandle>,
+    parent: Option<BorrowedHandle<'_>>,
     name: &OsStr,
     directory: bool,
-    disposition: u32,
+    disposition: i32,
     user: Option<&Sid>,
-    desired_override: Option<u32>,
+    desired: u32,
 ) -> Result<OwnedHandle> {
     let mut name: Vec<u16> = name.encode_wide().collect();
-    if (name.is_empty() && desired_override.is_none())
-        || name.contains(&0)
-        || name.len() > (u16::MAX as usize) / 2
-    {
+    if name.contains(&0) || name.len() > (u16::MAX as usize) / 2 {
         return Err(Error::InvalidRelativePath);
     }
-    let bytes = (name.len() * 2) as u16;
+    let bytes = (name.len() * size_of::<u16>()) as u16;
     let mut string = UNICODE_STRING {
         Length: bytes,
         MaximumLength: bytes,
         Buffer: name.as_mut_ptr(),
     };
     let mut security = user.map(Descriptor::new).transpose()?;
-    let attributes = OBJECT_ATTRIBUTES {
+    let mut attributes = OBJECT_ATTRIBUTES {
         Length: size_of::<OBJECT_ATTRIBUTES>() as u32,
         RootDirectory: parent.map_or(ptr::null_mut(), |p| p.as_raw_handle()),
         ObjectName: &mut string,
@@ -81,18 +94,6 @@ fn open_access(
             .map_or(ptr::null_mut(), Descriptor::as_ptr),
         SecurityQualityOfService: ptr::null_mut(),
     };
-    let creating = disposition != FILE_OPEN as u32;
-    let desired = if creating {
-        FILE_ALL_ACCESS as u32
-    } else {
-        (FILE_READ_ATTRIBUTES | READ_CONTROL | SYNCHRONIZE) as u32
-            | if directory {
-                FILE_LIST_DIRECTORY as u32
-            } else {
-                FILE_READ_DATA as u32
-            }
-    };
-    let desired = desired_override.unwrap_or(desired);
     let mut handle = ptr::null_mut();
     let mut io_status = IO_STATUS_BLOCK::default();
     // Existing entries are opened type-neutral and inspected before use. New
@@ -103,7 +104,7 @@ fn open_access(
         } else {
             0
         }
-        | if creating {
+        | if disposition != FILE_OPEN {
             if directory {
                 FILE_DIRECTORY_FILE as u32
             } else {
@@ -118,26 +119,24 @@ fn open_access(
         NtCreateFile(
             &mut handle,
             desired,
-            &attributes,
+            &mut attributes,
             &mut io_status,
-            ptr::null(),
+            ptr::null_mut(),
             FILE_ATTRIBUTE_NORMAL as u32,
             (FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE) as u32,
-            disposition,
+            disposition as u32,
             options,
-            ptr::null(),
+            ptr::null_mut(),
             0,
         )
     };
-    if status < 0 {
-        if status == STATUS_REPARSE_POINT_ENCOUNTERED || status == STATUS_STOPPED_ON_SYMLINK {
-            return Err(Error::PathRedirect);
-        }
-        // SAFETY: scalar NTSTATUS conversion does not dereference pointers.
-        return Err(
-            io::Error::from_raw_os_error(unsafe { RtlNtStatusToDosError(status) } as i32).into(),
-        );
+    if matches!(
+        status,
+        STATUS_REPARSE_POINT_ENCOUNTERED | STATUS_STOPPED_ON_SYMLINK
+    ) {
+        return Err(Error::PathRedirect);
     }
+    nt_result(status)?;
     // SAFETY: successful NtCreateFile transferred a unique non-inheritable handle.
     let handle = unsafe { OwnedHandle::from_raw_handle(handle) };
     if desired & FILE_READ_ATTRIBUTES as u32 != 0 {
@@ -148,7 +147,7 @@ fn open_access(
 fn info<T: Default>(handle: impl AsHandle, class: FILE_INFO_BY_HANDLE_CLASS) -> Result<T> {
     let mut value = T::default();
     // SAFETY: internal callers match the class to its exact output structure.
-    security::bool_result(unsafe {
+    bool_result(unsafe {
         GetFileInformationByHandleEx(
             handle.as_handle().as_raw_handle(),
             class,
@@ -175,7 +174,7 @@ pub(super) fn kind(handle: impl AsHandle, directory: bool) -> Result<()> {
 pub(super) fn volume(handle: impl AsHandle) -> Result<()> {
     let mut flags = 0;
     // SAFETY: optional buffers are null/zero; flags is a writable u32 output.
-    security::bool_result(unsafe {
+    bool_result(unsafe {
         GetVolumeInformationByHandleW(
             handle.as_handle().as_raw_handle(),
             ptr::null_mut(),
@@ -200,20 +199,16 @@ pub(super) fn volume_flags(flags: u32) -> Result<()> {
 pub(super) fn metadata(
     handle: impl AsHandle,
     directory: bool,
-    expected: Option<Identity>,
-) -> Result<Identity> {
+    expected: Option<FILE_ID_INFO>,
+) -> Result<FILE_ID_INFO> {
     kind(handle.as_handle(), directory)?;
     volume(handle.as_handle())?;
-    let value: FILE_ID_INFO = info(handle.as_handle(), FileIdInfo)?;
-    let id = Identity {
-        volume: value.VolumeSerialNumber,
-        id: value.FileId.Identifier,
-    };
+    let id: FILE_ID_INFO = info(handle.as_handle(), FileIdInfo)?;
     if expected.is_some_and(|expected| expected != id) {
         return Err(Error::IdentityChanged);
     }
     let standard: FILE_STANDARD_INFO = info(handle.as_handle(), FileStandardInfo)?;
-    if standard.Directory != directory || standard.DeletePending {
+    if (standard.Directory != 0) != directory || standard.DeletePending != 0 {
         return Err(Error::WrongObjectKind);
     }
     if !directory && standard.NumberOfLinks != 1 {
@@ -226,9 +221,9 @@ pub(super) fn metadata(
 pub(super) fn validate(
     handle: impl AsHandle,
     directory: bool,
-    expected: Option<Identity>,
+    expected: Option<FILE_ID_INFO>,
     user: &Sid,
-) -> Result<Identity> {
+) -> Result<FILE_ID_INFO> {
     let id = metadata(handle.as_handle(), directory, expected)?;
     security::verify(handle, user)?;
     Ok(id)
@@ -236,17 +231,17 @@ pub(super) fn validate(
 
 pub(super) fn flush(handle: impl AsHandle) -> Result<()> {
     // SAFETY: live borrowed handle; the call is synchronous and has no outputs.
-    security::bool_result(unsafe { FlushFileBuffers(handle.as_handle().as_raw_handle()) })
+    bool_result(unsafe { FlushFileBuffers(handle.as_handle().as_raw_handle()) })
 }
 
 pub(super) fn directory_for_sync(parent: &OwnedHandle) -> Result<OwnedHandle> {
     open_access(
-        Some(parent),
+        Some(parent.as_handle()),
         OsStr::new(""),
         true,
-        FILE_OPEN as u32,
+        FILE_OPEN,
         None,
-        Some((FILE_READ_ATTRIBUTES | FILE_WRITE_DATA | READ_CONTROL | SYNCHRONIZE) as u32),
+        (FILE_READ_ATTRIBUTES | FILE_WRITE_DATA | READ_CONTROL | SYNCHRONIZE) as u32,
     )
 }
 
@@ -280,8 +275,9 @@ fn rename_impl(
     replace: bool,
 ) -> Result<()> {
     let name: Vec<u16> = target.encode_wide().collect();
-    let offset = std::mem::offset_of!(FILE_RENAME_INFORMATION, FileName);
-    let bytes = (offset + name.len() * 2).max(size_of::<FILE_RENAME_INFORMATION>());
+    let offset = offset_of!(FILE_RENAME_INFORMATION, FileName);
+    let name_bytes = name.len() * size_of::<u16>();
+    let bytes = (offset + name_bytes).max(size_of::<FILE_RENAME_INFORMATION>());
     let mut storage = vec![0usize; bytes.div_ceil(size_of::<usize>())];
     let rename = storage.as_mut_ptr().cast::<FILE_RENAME_INFORMATION>();
     // SAFETY: pointer-aligned initialized allocation covers the fixed structure
@@ -295,7 +291,7 @@ fn rename_impl(
                 0
             };
         (*rename).RootDirectory = parent.as_raw_handle();
-        (*rename).FileNameLength = (name.len() * 2) as u32;
+        (*rename).FileNameLength = name_bytes as u32;
         ptr::copy_nonoverlapping(
             name.as_ptr(),
             storage.as_mut_ptr().cast::<u8>().add(offset).cast(),
@@ -322,7 +318,7 @@ fn rename_impl(
             // Older kernels/filesystems retain classic atomic rename semantics,
             // but can refuse open destinations. Never emulate replacement by unlink.
             (*rename).Anonymous.Flags = 0;
-            (*rename).Anonymous.ReplaceIfExists = replace;
+            (*rename).Anonymous.ReplaceIfExists = BOOLEAN::from(replace);
             return nt_result(NtSetInformationFile(
                 file.as_handle().as_raw_handle(),
                 &mut status,
@@ -335,14 +331,14 @@ fn rename_impl(
     }
 }
 pub(super) fn delete(file: impl AsHandle) -> Result<()> {
-    let disposition = FILE_DISPOSITION_INFO { DeleteFile: true };
+    let mut disposition = FILE_DISPOSITION_INFO { DeleteFile: 1 };
     // SAFETY: live DELETE-capable file handle and matching initialized payload.
     // The OS marks this exact opened object for removal when its handles close.
-    security::bool_result(unsafe {
+    bool_result(unsafe {
         SetFileInformationByHandle(
             file.as_handle().as_raw_handle(),
             FileDispositionInfo,
-            (&disposition as *const FILE_DISPOSITION_INFO).cast(),
+            (&raw mut disposition).cast(),
             size_of::<FILE_DISPOSITION_INFO>() as u32,
         )
     })
@@ -355,69 +351,79 @@ fn nt_result(status: NTSTATUS) -> Result<()> {
     // SAFETY: scalar status conversion only.
     Err(io::Error::from_raw_os_error(unsafe { RtlNtStatusToDosError(status) } as i32).into())
 }
-pub(super) fn identity_matches(handle: impl AsHandle, expected: Identity) -> Result<()> {
+pub(super) fn identity_matches(handle: impl AsHandle, expected: FILE_ID_INFO) -> Result<()> {
     let value: FILE_ID_INFO = info(handle, FileIdInfo)?;
-    if (Identity {
-        volume: value.VolumeSerialNumber,
-        id: value.FileId.Identifier,
-    }) != expected
-    {
+    if value != expected {
         return Err(Error::IdentityChanged);
     }
     Ok(())
 }
 pub(super) fn security_handle(handle: impl AsHandle) -> Result<OwnedHandle> {
-    let owned = handle.as_handle().try_clone_to_owned()?;
     open_access(
-        Some(&owned),
+        Some(handle.as_handle()),
         OsStr::new(""),
         false,
-        FILE_OPEN as u32,
+        FILE_OPEN,
         None,
-        Some((READ_CONTROL | WRITE_DAC) as u32),
+        (READ_CONTROL | WRITE_DAC) as u32,
     )
 }
 
-pub(super) fn directory_for_listing(parent: &OwnedHandle) -> Result<OwnedHandle> {
-    open_access(
-        Some(parent),
+pub(super) fn entries(
+    parent: &OwnedHandle,
+    expected: FILE_ID_INFO,
+    user: &Sid,
+) -> Result<Vec<OsString>> {
+    let handle = open_access(
+        Some(parent.as_handle()),
         OsStr::new(""),
         true,
-        FILE_OPEN as u32,
+        FILE_OPEN,
         None,
-        Some((FILE_LIST_DIRECTORY | FILE_READ_ATTRIBUTES | READ_CONTROL | SYNCHRONIZE) as u32),
-    )
-}
-pub(super) fn entries(handle: impl AsHandle) -> Result<Vec<std::ffi::OsString>> {
-    use std::os::windows::ffi::OsStringExt;
-    let mut storage = vec![0u64; 65536 / size_of::<u64>()];
-    let bytes = storage.len() * size_of::<u64>();
-    let mut class = FileIdBothDirectoryRestartInfo;
+        (FILE_LIST_DIRECTORY | FILE_READ_ATTRIBUTES | READ_CONTROL | SYNCHRONIZE) as u32,
+    )?;
+    validate(&handle, true, Some(expected), user)?;
+    let mut storage = vec![0u32; 65536 / size_of::<u32>()];
+    let capacity = size_of_val(storage.as_slice());
+    let mut restart = 1;
     let mut names = Vec::new();
     loop {
-        storage.fill(0);
-        // SAFETY: pointer-aligned storage covers the directory information buffer.
-        let result = unsafe {
-            GetFileInformationByHandleEx(
-                handle.as_handle().as_raw_handle(),
-                class,
+        let mut io_status = IO_STATUS_BLOCK::default();
+        // SAFETY: the listing handle was opened for synchronous I/O. The
+        // aligned buffer and status block remain live through completion.
+        let status = unsafe {
+            NtQueryDirectoryFile(
+                handle.as_raw_handle(),
+                ptr::null_mut(),
+                None,
+                ptr::null_mut(),
+                &mut io_status,
                 storage.as_mut_ptr().cast(),
-                bytes as u32,
+                capacity as u32,
+                FileNamesInformation,
+                0,
+                ptr::null_mut(),
+                restart,
             )
         };
-        if result == 0 {
-            let error = io::Error::last_os_error();
-            if error.raw_os_error() == Some(ERROR_NO_MORE_FILES) {
-                break;
-            }
-            return Err(error.into());
+        if status == STATUS_NO_MORE_FILES {
+            return Ok(names);
         }
-        class = FileIdBothDirectoryInfo;
+        nt_result(status)?;
+        restart = 0;
+        let bytes = io_status.Information;
+        if bytes == 0 || bytes > capacity {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "invalid directory query length",
+            )
+            .into());
+        }
+        let name_offset = offset_of!(FILE_NAMES_INFORMATION, FileName);
         let mut offset = 0usize;
         loop {
-            let name_offset = std::mem::offset_of!(FILE_ID_BOTH_DIR_INFO, FileName);
-            if !offset.is_multiple_of(std::mem::align_of::<FILE_ID_BOTH_DIR_INFO>())
-                || bytes - offset < size_of::<FILE_ID_BOTH_DIR_INFO>()
+            if !offset.is_multiple_of(align_of::<FILE_NAMES_INFORMATION>())
+                || bytes - offset < name_offset
             {
                 return Err(io::Error::new(
                     io::ErrorKind::InvalidData,
@@ -427,19 +433,19 @@ pub(super) fn entries(handle: impl AsHandle) -> Result<Vec<std::ffi::OsString>> 
             }
             // SAFETY: aligned record header and filename range are bounded before reads.
             let (name, next) = unsafe {
-                let record = &*storage
+                let record = storage
                     .as_ptr()
                     .cast::<u8>()
                     .add(offset)
-                    .cast::<FILE_ID_BOTH_DIR_INFO>();
-                let length = record.FileNameLength as usize;
-                let next = record.NextEntryOffset as usize;
+                    .cast::<FILE_NAMES_INFORMATION>();
+                let length = (*record).FileNameLength as usize;
+                let next = (*record).NextEntryOffset as usize;
                 let record_bytes = if next == 0 { bytes - offset } else { next };
-                if !length.is_multiple_of(2)
+                if length == 0
+                    || !length.is_multiple_of(size_of::<u16>())
                     || record_bytes < name_offset
                     || record_bytes > bytes - offset
                     || length > record_bytes - name_offset
-                    || (next != 0 && next < size_of::<FILE_ID_BOTH_DIR_INFO>())
                 {
                     return Err(io::Error::new(
                         io::ErrorKind::InvalidData,
@@ -453,9 +459,9 @@ pub(super) fn entries(handle: impl AsHandle) -> Result<Vec<std::ffi::OsString>> 
                         .cast::<u8>()
                         .add(offset + name_offset)
                         .cast::<u16>(),
-                    length / 2,
+                    length / size_of::<u16>(),
                 );
-                (std::ffi::OsString::from_wide(units), next)
+                (OsString::from_wide(units), next)
             };
             if name != OsStr::new(".") && name != OsStr::new("..") {
                 crate::path::RelativePath::new(std::path::Path::new(&name))?;
@@ -467,5 +473,4 @@ pub(super) fn entries(handle: impl AsHandle) -> Result<Vec<std::ffi::OsString>> 
             offset += next;
         }
     }
-    Ok(names)
 }

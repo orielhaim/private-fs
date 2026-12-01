@@ -101,10 +101,10 @@ Atomic writes stage privately in the same validated directory, publish relative 
 
 Durability is explicit:
 
-| API | Persistence |
-| --- | --- |
-| `write_atomic` | no explicit sync |
-| `Data` | sync file data before publication |
+| API                    | Persistence                                     |
+| ---------------------- | ----------------------------------------------- |
+| `write_atomic`         | no explicit sync                                |
+| `Data`                 | sync file data before publication               |
 | `write_atomic_durable` | sync file, publish, then `PrivateDir::sync_all` |
 
 `PrivateDir::sync_all` flushes the retained directory itself, including namespace

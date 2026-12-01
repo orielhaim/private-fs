@@ -1,6 +1,6 @@
 [package]
 name = "private-fs"
-version = "0.2.1"
+version = "0.2.2"
 edition = "2024"
 rust-version = "1.88"
 description = "Handle-oriented private filesystem capabilities and atomic publication"
@@ -46,4 +46,4 @@ resolver = "3"
 libc = "0.2"
 
 [target.'cfg(windows)'.dependencies]
-windows-link = "0.100"
+windows-link = "0.101"

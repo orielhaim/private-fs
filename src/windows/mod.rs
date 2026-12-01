@@ -15,7 +15,7 @@ use crate::{
     Durability, Error, FileAccess, FileCreation, OpenOptions, Result, Verification,
     path::RelativePath,
 };
-use bindings::{FILE_CREATE, FILE_OPEN, FILE_OPEN_IF};
+use bindings::{FILE_CREATE, FILE_ID_INFO, FILE_OPEN, FILE_OPEN_IF};
 use security::Sid;
 use std::{
     ffi::OsStr,
@@ -25,22 +25,30 @@ use std::{
     path::{Component, Path, Prefix},
 };
 
+fn bool_result(result: bindings::BOOL) -> Result<()> {
+    if result == 0 {
+        Err(io::Error::last_os_error().into())
+    } else {
+        Ok(())
+    }
+}
+
 #[derive(Debug)]
 /// A verified private directory retained as a capability, independent of its name.
 pub struct PrivateDir {
     handle: OwnedHandle,
-    id: nt::Identity,
+    id: FILE_ID_INFO,
     user: Sid,
 }
 #[derive(Debug)]
 /// A verified regular file. Native-handle operations are the caller's responsibility.
 pub struct PrivateFile {
     file: File,
-    id: nt::Identity,
+    id: FILE_ID_INFO,
     user: Sid,
     verification: Verification,
 }
-fn harden(handle: impl AsHandle, directory: bool, id: nt::Identity, user: &Sid) -> Result<()> {
+fn harden(handle: impl AsHandle, directory: bool, id: FILE_ID_INFO, user: &Sid) -> Result<()> {
     nt::metadata(handle.as_handle(), directory, Some(id))?;
     match security::harden(handle.as_handle(), user) {
         Ok(()) => (),
@@ -98,37 +106,32 @@ impl PrivateDir {
         let leaf = names.pop().ok_or(Error::InvalidRelativePath)?;
         let anchor = format!(r"\??\{}:\", drive as char);
         let user = Sid::process_user()?;
-        let mut parent = nt::open(None, OsStr::new(&anchor), true, FILE_OPEN as u32, None)?;
+        let mut parent = nt::open_directory(None, OsStr::new(&anchor), FILE_OPEN, None)?;
         nt::volume(&parent)?;
         for name in names {
-            parent = nt::open(Some(&parent), name, true, FILE_OPEN as u32, None)?;
+            parent = nt::open_directory(Some(&parent), name, FILE_OPEN, None)?;
         }
         Self::directory_at(
             &parent,
             leaf,
-            if create { FILE_OPEN_IF } else { FILE_OPEN } as u32,
+            if create { FILE_OPEN_IF } else { FILE_OPEN },
             &user,
         )
     }
     fn directory_at(
         parent: &OwnedHandle,
         name: &OsStr,
-        disposition: u32,
+        disposition: i32,
         user: &Sid,
     ) -> Result<Self> {
         // Check ACL capability before creation, not after making an insecure entry
         // on a volume that would ignore the supplied security descriptor.
         nt::volume(parent)?;
-        let handle = nt::open(
+        let handle = nt::open_directory(
             Some(parent),
             name,
-            true,
             disposition,
-            if disposition == FILE_OPEN as u32 {
-                None
-            } else {
-                Some(user)
-            },
+            (disposition != FILE_OPEN).then_some(user),
         )?;
         let id = nt::validate(&handle, true, None, user)?;
         Ok(Self {
@@ -143,7 +146,7 @@ impl PrivateDir {
         let leaf = parts.pop().ok_or(Error::InvalidRelativePath)?;
         let mut parent = self.handle.try_clone()?;
         for part in parts {
-            parent = nt::open(Some(&parent), part, true, FILE_OPEN as u32, None)?;
+            parent = nt::open_directory(Some(&parent), part, FILE_OPEN, None)?;
             nt::validate(&parent, true, None, &self.user)?;
         }
         Ok((parent, leaf))
@@ -176,7 +179,7 @@ impl PrivateDir {
             FileCreation::Existing => FILE_OPEN,
             FileCreation::CreateNew => FILE_CREATE,
             FileCreation::OpenOrCreate => FILE_OPEN_IF,
-        } as u32;
+        };
         let handle = nt::open_file(
             &parent,
             name,
@@ -201,9 +204,7 @@ impl PrivateDir {
     /// Names confer no authority; securely open an entry before using it.
     pub fn entries(&self) -> Result<Vec<std::ffi::OsString>> {
         self.check_private()?;
-        let listing = nt::directory_for_listing(&self.handle)?;
-        nt::validate(&listing, true, Some(self.id), &self.user)?;
-        let names = nt::entries(&listing)?;
+        let names = nt::entries(&self.handle, self.id, &self.user)?;
         self.check_private()?;
         Ok(names)
     }
@@ -212,7 +213,7 @@ impl PrivateDir {
     /// handles are open. `Full` flushes the parent; `Data` adds no deletion sync.
     pub fn remove_file(&self, path: impl AsRef<Path>, durability: Durability) -> Result<()> {
         let (parent, name) = self.atomic_parent(path.as_ref())?;
-        let handle = nt::open_file(&parent.handle, &name, FILE_OPEN as u32, None, false, true)?;
+        let handle = nt::open_file(&parent.handle, &name, FILE_OPEN, None, false, true)?;
         nt::validate(&handle, false, None, &self.user)?;
         parent.check_private()?;
         let mut may_have_removed = false;
@@ -236,17 +237,17 @@ impl PrivateDir {
     /// Open an existing private directory without creating or hardening it.
     pub fn open_dir(&self, path: impl AsRef<Path>) -> Result<Self> {
         let (parent, name) = self.parent(path.as_ref())?;
-        Self::directory_at(&parent, name, FILE_OPEN as u32, &self.user)
+        Self::directory_at(&parent, name, FILE_OPEN, &self.user)
     }
     /// Exclusively create the final private directory; private parents must exist.
     pub fn create_dir(&self, path: impl AsRef<Path>) -> Result<Self> {
         let (parent, name) = self.parent(path.as_ref())?;
-        Self::directory_at(&parent, name, FILE_CREATE as u32, &self.user)
+        Self::directory_at(&parent, name, FILE_CREATE, &self.user)
     }
     /// Create or verify the final directory without repairing existing entries.
     pub fn ensure_dir(&self, path: impl AsRef<Path>) -> Result<Self> {
         let (parent, name) = self.parent(path.as_ref())?;
-        Self::directory_at(&parent, name, FILE_OPEN_IF as u32, &self.user)
+        Self::directory_at(&parent, name, FILE_OPEN_IF, &self.user)
     }
 }
 impl PrivateFile {

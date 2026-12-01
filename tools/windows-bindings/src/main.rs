@@ -19,10 +19,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         bindings.clone()
     };
     windows_bindgen::builder()
-        .input_default()
-        .flat()
         .sys()
         .filter_file(root.join("tools/windows-bindings/apis.txt"))
+        .derive("FILE_ID_128=Debug,PartialEq,Eq")
+        .derive("FILE_ID_INFO=Debug,PartialEq,Eq")
         .output(&output)
         .write();
     if check {

@@ -97,11 +97,11 @@ namespace writer from changing the destination immediately after validation.
 
 Privacy, atomic visibility, and persistence are independent:
 
-| Durability | Requested ordering |
-| --- | --- |
-| `None` | Atomic publication; no explicit flush |
-| `Data` | File data sync before publication; directory entry may be lost |
-| `Full` | File contents/metadata sync, publication, then `PrivateDir::sync_all` |
+| Durability | Requested ordering                                                    |
+| ---------- | --------------------------------------------------------------------- |
+| `None`     | Atomic publication; no explicit flush                                 |
+| `Data`     | File data sync before publication; directory entry may be lost        |
+| `Full`     | File contents/metadata sync, publication, then `PrivateDir::sync_all` |
 
 BSD `Data` requests the native file-data sync; `Full` requests file and parent
 `fsync` in publication order. Filesystem sync failures propagate.
