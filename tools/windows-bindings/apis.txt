@@ -52,6 +52,9 @@ InitializeAcl
 AddAccessAllowedAceEx
 AddAccessAllowedAce
 GetAce
+GetAclInformation
+ACL_INFORMATION_CLASS::AclSizeInformation
+ACL_SIZE_INFORMATION
 IsValidAcl
 ACL_REVISION
 ACCESS_ALLOWED_ACE

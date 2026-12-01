@@ -6,6 +6,7 @@ windows_link::link!("kernel32.dll" "system" fn DeviceIoControl(hdevice : HANDLE,
 windows_link::link!("advapi32.dll" "system" fn EqualSid(psid1 : PSID, psid2 : PSID) -> BOOL);
 windows_link::link!("kernel32.dll" "system" fn FlushFileBuffers(hfile : HANDLE) -> BOOL);
 windows_link::link!("advapi32.dll" "system" fn GetAce(pacl : PACL, dwaceindex : DWORD, pace : *mut LPVOID) -> BOOL);
+windows_link::link!("advapi32.dll" "system" fn GetAclInformation(pacl : PACL, paclinformation : LPVOID, naclinformationlength : DWORD, dwaclinformationclass : ACL_INFORMATION_CLASS) -> BOOL);
 windows_link::link!("kernel32.dll" "system" fn GetCurrentProcess() -> HANDLE);
 windows_link::link!("kernel32.dll" "system" fn GetFileInformationByHandleEx(hfile : HANDLE, fileinformationclass : FILE_INFO_BY_HANDLE_CLASS, lpfileinformation : LPVOID, dwbuffersize : DWORD) -> BOOL);
 windows_link::link!("kernel32.dll" "system" fn GetFileType(hfile : HANDLE) -> DWORD);
@@ -56,7 +57,16 @@ pub struct ACL {
     pub AceCount: WORD,
     pub Sbz2: WORD,
 }
+pub type ACL_INFORMATION_CLASS = i32;
 pub const ACL_REVISION: i32 = 2;
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct ACL_SIZE_INFORMATION {
+    pub AceCount: DWORD,
+    pub AclBytesInUse: DWORD,
+    pub AclBytesFree: DWORD,
+}
+pub const AclSizeInformation: ACL_INFORMATION_CLASS = 2;
 pub type BOOL = i32;
 pub type BOOLEAN = u8;
 pub type BYTE = u8;

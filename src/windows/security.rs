@@ -175,26 +175,52 @@ fn inspect(handle: impl AsHandle, user: &Sid, check_acl: bool) -> Result<()> {
     }
     // SAFETY: a non-null ACL inside the successful GetSecurityInfo allocation.
     unsafe {
-        if IsValidAcl(acl) == 0 || (*acl).AceCount != 1 {
+        if IsValidAcl(acl) == 0 {
+            return Err(Error::InsecureAcl);
+        }
+        let mut size = ACL_SIZE_INFORMATION::default();
+        bool_result(GetAclInformation(
+            acl,
+            (&raw mut size).cast(),
+            size_of::<ACL_SIZE_INFORMATION>() as u32,
+            AclSizeInformation,
+        ))?;
+        if size.AceCount != 1 {
             return Err(Error::InsecureAcl);
         }
         let mut raw_ace = ptr::null_mut();
         bool_result(GetAce(acl, 0, &mut raw_ace))?;
-        let header = &*raw_ace.cast::<ACE_HEADER>();
-        if header.AceType != ACCESS_ALLOWED_ACE_TYPE as u8
-            || header.AceFlags != 0
-            || usize::from(header.AceSize) < ACE_SID_OFFSET + offset_of!(SID, SubAuthority)
+        let Some(ace) = ptr::NonNull::new(raw_ace) else {
+            return Err(Error::InsecureAcl);
+        };
+        let ace_address = ace.addr().get();
+        let Some(offset) = ace_address.checked_sub(acl.addr()) else {
+            return Err(Error::InsecureAcl);
+        };
+        let Some(remaining) = (size.AclBytesInUse as usize).checked_sub(offset) else {
+            return Err(Error::InsecureAcl);
+        };
+        if offset < size_of::<ACL>()
+            || !ace_address.is_multiple_of(align_of::<ACCESS_ALLOWED_ACE>())
+            || remaining < size_of::<ACE_HEADER>()
         {
             return Err(Error::InsecureAcl);
         }
-        let ace = raw_ace.cast::<ACCESS_ALLOWED_ACE>();
-        if (*ace).Mask != FILE_ALL_ACCESS as u32 {
+        let header = *ace.cast::<ACE_HEADER>().as_ptr();
+        let ace_size = usize::from(header.AceSize);
+        if header.AceType != ACCESS_ALLOWED_ACE_TYPE as u8
+            || header.AceFlags != 0
+            || ace_size < ACE_SID_OFFSET + offset_of!(SID, SubAuthority)
+            || ace_size > remaining
+        {
+            return Err(Error::InsecureAcl);
+        }
+        if (*ace.cast::<ACCESS_ALLOWED_ACE>().as_ptr()).Mask != FILE_ALL_ACCESS as u32 {
             return Err(Error::InsecureAcl);
         }
         // The fixed SID header fits. Check the declared tail before Windows reads it.
-        let sid = raw_ace.cast::<u8>().add(ACE_SID_OFFSET).cast::<SID>();
-        if GetSidLengthRequired((*sid).SubAuthorityCount) as usize
-            != usize::from(header.AceSize) - ACE_SID_OFFSET
+        let sid = ace.as_ptr().cast::<u8>().add(ACE_SID_OFFSET).cast::<SID>();
+        if GetSidLengthRequired((*sid).SubAuthorityCount) as usize != ace_size - ACE_SID_OFFSET
             || IsValidSid(sid.cast()) == 0
             || EqualSid(sid.cast(), user.as_ptr()) == 0
         {
