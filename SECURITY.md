@@ -209,6 +209,36 @@ exclusive rename semantics. `AtomicCommit` reports definite non-publication for
 known native refusals such as
 an existing create-only target. Unclassified syscall errors remain indeterminate.
 
+## File leases
+
+`lock_file` and `try_lock_file` open or privately create a dedicated lock file
+through a verified directory capability. Both modes use read/write access and
+preserve existing contents. A lease exclusively owns a fresh handle and keeps
+the chosen mode for its lifetime. The library verifies the retained object on
+acquisition and again after locking. If that check fails, it attempts native
+unlock and closes the handle, returning the verification error.
+`try_lock_file` reports only native lock contention as `Ok(None)`. Other failures,
+including interrupted waits, propagate as errors.
+
+Keep lock names stable. The OS locks the opened file object. Removing or replacing
+its directory entry can split coordination across different objects. Avoid
+recursive acquisition and shared-to-exclusive upgrades while holding a lease.
+Leases coordinate cooperating processes only. Privacy still comes from native
+access controls. A lease gives no namespace immutability or atomic compare-and-swap
+guarantee. SQLite databases require SQLite's locking protocol.
+
+Unix uses advisory `flock`. Windows uses a byte-range lock that can affect
+file I/O on other handles. Use a separate file for protected data. Explicit
+`unlock` reports native release errors. Drop and process exit release the handle,
+and Windows can defer the corresponding lock release. Lock behavior depends on
+native filesystem support, including on remote or emulated filesystems.
+
+Windows lease handles are non-inheritable. Unix lease descriptors close on
+exec. A forked child can prolong the lock by retaining the inherited
+descriptor without exec.
+
+## Native handles and filesystem limits
+
 Borrowed native descriptors/handles permit interoperability but bypass streaming
 verification and the capability-relative API. Callers take responsibility for native
 operations, access checks, mutable metadata, and namespace changes. Do not close
@@ -240,7 +270,9 @@ failed component, including an ancestor or symlink that unveil hides with
 `ENOENT`. The library never searches deeper for a visible anchor. It leaves
 sandbox activation and policy to the application.
 
-For the full API, pledge `stdio rpath wpath cpath fattr`. Read-only acquisition,
+Pledge `stdio rpath wpath cpath fattr` for mutating filesystem operations.
+Add `flock` for lease acquisition and explicit unlock, and unveil the directory
+with `rwc` so a missing lock file can be created. Read-only acquisition,
 enumeration, and handle verification need `stdio rpath`. `rpath` covers
 `fstatfs` even for an already-held file. `wpath` covers write opens, `cpath`
 covers namespace changes, and `fattr` covers hardening and normalization when

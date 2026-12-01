@@ -878,7 +878,7 @@ impl PrivateFile {
     pub(crate) fn same_object(&self, other: &Self) -> bool {
         self.id == other.id
     }
-    #[cfg(test)]
+    #[cfg(any(not(target_os = "openbsd"), test))]
     pub(crate) fn raw_file(&self) -> &File {
         &self.file
     }

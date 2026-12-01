@@ -83,6 +83,28 @@ streaming transaction with `verify()`; it does not detect metadata changes durin
 individual reads and writes. Sync and resizing still verify under both policies.
 Strict owner-only access remains fixed. Hardening is explicit and handle-bound.
 
+## Coordinate cooperating processes
+
+```rust,no_run
+use private_fs::{LockMode, PrivateDir};
+
+let dir = PrivateDir::open("app-private")?;
+let lease = dir.lock_file("state.lock", LockMode::Exclusive)?;
+dir.write_atomic("state.json", b"new state")?;
+lease.unlock()?;
+# Ok::<(), private_fs::Error>(())
+```
+
+`try_lock_file` returns `Ok(None)` on contention. Use `LockMode::Shared` for
+cooperating readers. Both methods open or privately create the file without
+truncating it and verify it before and after locking. Dropping the lease closes
+its handle. Use `unlock()` to confirm release, especially on Windows.
+
+Keep a dedicated lock file at a stable name. Removing or replacing it can leave
+callers holding locks on different objects. Unix uses advisory `flock`. Windows
+uses a byte-range lock that can interfere with ordinary file I/O. Protect data
+on a separate file and keep using SQLite's own locking protocol for databases.
+
 ## Atomic writes
 
 ```rust,no_run

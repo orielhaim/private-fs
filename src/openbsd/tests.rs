@@ -1,7 +1,7 @@
 #![allow(unsafe_code)]
 
 use super::*;
-use crate::{Durability, FileAccess, OpenOptions, PrivateDir};
+use crate::{Durability, FileAccess, LockMode, OpenOptions, PrivateDir};
 use rustix::fs::Mode;
 use std::{
     ffi::{CStr, CString},
@@ -133,6 +133,8 @@ fn sandbox_child(case: &str) {
 
     if case == "hidden" {
         pledge(c"stdio rpath");
+    } else if case == "retained" {
+        pledge(c"stdio rpath wpath cpath fattr flock");
     } else {
         pledge(c"stdio rpath wpath cpath fattr");
     }
@@ -162,6 +164,16 @@ fn sandbox_child(case: &str) {
             assert_eq!(data, b"secret");
             child.remove_file("published", Durability::Full).unwrap();
             assert!(child.entries().unwrap().is_empty());
+            let lease = child
+                .lock_file("coordination", LockMode::Exclusive)
+                .unwrap();
+            assert!(
+                child
+                    .try_lock_file("coordination", LockMode::Shared)
+                    .unwrap()
+                    .is_none()
+            );
+            lease.unlock().unwrap();
 
             fs::renameat(&dir, "held", &dir, "moved").unwrap();
             let replacement = dir.create_dir("held").unwrap();
@@ -176,6 +188,7 @@ fn sandbox_child(case: &str) {
         }
         "read-only" => {
             assert!(dir.open_file("sentinel").is_ok());
+            assert!(dir.try_lock_file("sentinel", LockMode::Shared).is_err());
             assert!(dir.entries().is_ok());
             assert!(dir.create("denied").is_err());
             assert!(dir.atomic("sentinel").is_err());

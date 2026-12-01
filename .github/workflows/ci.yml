@@ -39,9 +39,30 @@ jobs:
         run: "cargo test --locked --lib macos::tests:: -- --test-threads=1"
       - uses: dtolnay/rust-toolchain@stable
         with:
-          toolchain: 1.88.0
+          toolchain: 1.89.0
+          components: clippy
       - name: Library MSRV, excluding the Rust 1.95 binding-generator tool
-        run: cargo +1.88.0 test --locked -p private-fs --all-features
+        run: |
+          cargo +1.89.0 clippy --locked -p private-fs --all-targets --all-features -- -D warnings
+          cargo +1.89.0 test --locked -p private-fs --all-features
+      - name: Resolve and build a fresh downstream crate on the MSRV
+        shell: pwsh
+        run: |
+          $library = (Get-Location).Path.Replace('\', '/') | ConvertTo-Json -Compress
+          $downstream = Join-Path $env:RUNNER_TEMP private-fs-downstream
+          New-Item -ItemType Directory (Join-Path $downstream src) -Force | Out-Null
+          @"
+          [package]
+          name = "private-fs-downstream"
+          version = "0.0.0"
+          edition = "2024"
+          rust-version = "1.89"
+          [dependencies]
+          private-fs = { path = $library }
+          "@ | Set-Content (Join-Path $downstream Cargo.toml)
+          'pub use private_fs::{FileLease, LockMode, PrivateDir};' |
+            Set-Content (Join-Path $downstream src/lib.rs)
+          cargo +1.89.0 check --manifest-path (Join-Path $downstream Cargo.toml)
   dependencies:
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -58,9 +79,19 @@ jobs:
       - uses: vmactions/freebsd-vm@v1
         with:
           release: "15.1"
-          prepare: pkg install -y rust
+          prepare: |
+            set -eu
+            pkg install -y rust curl
+            installer=$(mktemp)
+            curl --proto '=https' --tlsv1.2 -fsSL https://sh.rustup.rs -o "$installer"
+            sh "$installer" -y --profile minimal --default-toolchain 1.89.0 --component clippy --no-modify-path
+            rm "$installer"
           envs: PROPTEST_CASES
-          run: sh tools/test-bsd.sh
+          run: |
+            set -eu
+            sh tools/test-bsd.sh
+            /root/.cargo/bin/rustup run 1.89.0 cargo clippy --locked -p private-fs --all-targets --all-features -- -D warnings
+            /root/.cargo/bin/rustup run 1.89.0 cargo test --locked -p private-fs --all-features
         env:
           PROPTEST_CASES: 1024
   openbsd:
@@ -122,9 +153,13 @@ jobs:
             /usr/pkg/bin/curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs -o "$installer"
             sh "$installer" -y --profile minimal
             rm "$installer"
+            /root/.cargo/bin/rustup toolchain install 1.89.0 --profile minimal --component clippy
           envs: PROPTEST_CASES
           run: |
+            set -eu
             export PATH=/root/.cargo/bin:/usr/pkg/bin:/usr/pkg/sbin:$PATH
             sh tools/test-bsd.sh
+            cargo +1.89.0 clippy --locked -p private-fs --all-targets --all-features -- -D warnings
+            cargo +1.89.0 test --locked -p private-fs --all-features
         env:
           PROPTEST_CASES: 1024

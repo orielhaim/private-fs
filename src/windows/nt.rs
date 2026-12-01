@@ -151,7 +151,7 @@ fn info<T: Default>(handle: impl AsHandle, class: FILE_INFO_BY_HANDLE_CLASS) -> 
         GetFileInformationByHandleEx(
             handle.as_handle().as_raw_handle(),
             class,
-            (&mut value as *mut T).cast(),
+            ptr::NonNull::from_mut(&mut value).cast().as_ptr(),
             size_of::<T>() as u32,
         )
     })?;
