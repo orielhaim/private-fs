@@ -230,6 +230,13 @@ fn restrictive_and_permissive_umasks() {
                 if error.raw_os_error() == Some(libc::EACCES)));
             let stat = fs::statat(&retained, "child", fs::AtFlags::SYMLINK_NOFOLLOW).unwrap();
             assert_eq!(stat.st_mode & 0o7777, 0o300);
+            fs::chmodat(
+                &retained,
+                "child",
+                Mode::from_raw_mode(0o700),
+                fs::AtFlags::SYMLINK_NOFOLLOW,
+            )
+            .unwrap();
         } else {
             let dir = retained.create_dir("child").unwrap();
             assert_eq!(fs::fstat(&dir).unwrap().st_mode & 0o7777, 0o700);
@@ -250,6 +257,7 @@ fn restrictive_and_permissive_umasks() {
             .unwrap();
         assert!(status.success());
         assert!(fixture.path().join("private/file").is_file());
+        fixture.close().unwrap();
     }
 }
 
