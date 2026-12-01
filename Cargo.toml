@@ -26,7 +26,7 @@ force-walk = []
 thiserror = "2"
 getrandom = "0.4.3"
 
-[target.'cfg(any(target_os = "linux", target_os = "macos", target_os = "freebsd", target_os = "netbsd"))'.dependencies]
+[target.'cfg(any(target_os = "linux", target_os = "macos", target_os = "freebsd", target_os = "netbsd", target_os = "openbsd"))'.dependencies]
 rustix = { version = "1.1", features = ["fs", "process"] }
 
 [dev-dependencies]
@@ -42,7 +42,7 @@ harness = false
 members = ["tools/windows-bindings"]
 resolver = "3"
 
-[target.'cfg(any(target_os = "macos", target_os = "freebsd", target_os = "netbsd"))'.dependencies]
+[target.'cfg(any(target_os = "macos", target_os = "freebsd", target_os = "netbsd", target_os = "openbsd"))'.dependencies]
 libc = "0.2"
 
 [target.'cfg(windows)'.dependencies]

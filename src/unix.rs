@@ -29,6 +29,8 @@ fn creation_parent(fd: impl AsFd) -> Result<()> {
     crate::macos::creation_parent(fd.as_fd())?;
     #[cfg(any(target_os = "freebsd", target_os = "netbsd"))]
     crate::bsd::creation_parent(fd)?;
+    #[cfg(target_os = "openbsd")]
+    crate::openbsd::verify_filesystem(fd.as_fd())?;
     Ok(())
 }
 fn creation_parent_stat(stat: &fs::Stat) -> Result<()> {
@@ -100,6 +102,8 @@ fn validate_links(
     crate::macos::verify_acl(fd.as_fd())?;
     #[cfg(any(target_os = "freebsd", target_os = "netbsd"))]
     crate::bsd::verify(fd.as_fd(), directory)?;
+    #[cfg(target_os = "openbsd")]
+    crate::openbsd::verify_filesystem(fd.as_fd())?;
     Ok(id)
 }
 fn validate_stat(s: &fs::Stat, directory: bool, expected_id: Option<Identity>) -> Result<Identity> {
@@ -255,6 +259,8 @@ fn normalize_created(fd: impl AsFd, directory: bool, id: Identity) -> Result<()>
     let mut normalized = s;
     normalized.st_mode = (s.st_mode & !0o7777) | expected;
     validate_stat(&normalized, directory, Some(id))?;
+    #[cfg(target_os = "openbsd")]
+    crate::openbsd::verify_filesystem(fd.as_fd())?;
     fs::fchmod(fd.as_fd(), Mode::from_raw_mode(expected))?;
     validate(fd, directory, Some(id)).map(|_| ())
 }
@@ -265,6 +271,8 @@ fn harden(fd: impl AsFd, directory: bool, id: Identity) -> Result<()> {
     let mode = if directory { 0o700 } else { 0o600 };
     stat.st_mode = (stat.st_mode & !0o7777) | mode;
     validate_stat(&stat, directory, Some(id))?;
+    #[cfg(target_os = "openbsd")]
+    crate::openbsd::verify_filesystem(fd.as_fd())?;
     fs::fchmod(fd.as_fd(), Mode::from_raw_mode(mode))?;
     #[cfg(target_os = "macos")]
     crate::macos::clear(fd.as_fd())?;
@@ -278,6 +286,8 @@ impl PrivateDir {
         harden(&self.fd, true, self.id)
     }
     /// Open and verify a root. Every ancestor is resolved without following links.
+    /// On OpenBSD, acquire the root before restricting ancestor visibility with
+    /// unveil, or acquire a relative path from a readable, unveiled working directory.
     pub fn open(path: impl AsRef<Path>) -> Result<Self> {
         Self::acquire(path.as_ref(), false, Resolver::Auto)
     }
@@ -314,6 +324,8 @@ impl PrivateDir {
             OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
             Mode::empty(),
         )?;
+        #[cfg(target_os = "openbsd")]
+        crate::openbsd::verify_filesystem(parent.as_fd())?;
         #[cfg(target_os = "linux")]
         let resolver = if matches!(resolver, Resolver::Auto) {
             if open_fast(
@@ -358,6 +370,8 @@ impl PrivateDir {
                     Mode::empty(),
                     resolver,
                 )?;
+                #[cfg(target_os = "openbsd")]
+                crate::openbsd::verify_filesystem(parent.as_fd())?;
             }
         }
         Self::directory_at(&parent, leaf, create, false, resolver)
@@ -526,7 +540,21 @@ impl PrivateDir {
     pub fn entries(&self) -> Result<Vec<std::ffi::OsString>> {
         use std::os::unix::ffi::OsStrExt;
         self.check_private()?;
+        #[cfg(not(target_os = "openbsd"))]
         let entries = fs::Dir::read_from(&self.fd)?;
+        #[cfg(target_os = "openbsd")]
+        let entries = {
+            // rustix read_from treats ENOENT as a removed directory. Unveil can
+            // also return it for a hidden directory, which must report an error.
+            let scan = open_component(
+                &self.fd,
+                OsStr::new("."),
+                OFlags::RDONLY | OFlags::DIRECTORY,
+                Mode::empty(),
+                self.resolver,
+            )?;
+            fs::Dir::new(scan)?
+        };
         let mut names = Vec::new();
         for entry in entries {
             let entry = entry?;
@@ -554,6 +582,10 @@ impl PrivateDir {
             return Err(Error::IdentityChanged);
         }
         parent.check_private()?;
+        #[cfg(target_os = "openbsd")]
+        if durability == Durability::Full {
+            parent.check_sync_supported()?;
+        }
         let mut may_have_removed = false;
         let result = (|| {
             #[cfg(target_os = "freebsd")]
@@ -608,16 +640,29 @@ impl PrivateFile {
         self.verify()
     }
     /// Sync file data with security revalidation; does not sync a parent directory.
+    /// On OpenBSD the native file-data sync also flushes file metadata.
     pub fn sync_data(&self) -> Result<()> {
         self.verify()?;
+        #[cfg(not(target_os = "openbsd"))]
         self.file.sync_data()?;
+        #[cfg(target_os = "openbsd")]
+        {
+            crate::openbsd::require_sync(self.file.as_fd())?;
+            fs::fdatasync(&self.file)?;
+        }
         self.verify()
     }
     /// Sync file contents and metadata; use durable atomic writes for name persistence.
     /// This is the standard file sync, not macOS atomic `Full`'s stronger flush.
     pub fn sync_all(&self) -> Result<()> {
         self.verify()?;
+        #[cfg(not(target_os = "openbsd"))]
         self.file.sync_all()?;
+        #[cfg(target_os = "openbsd")]
+        {
+            crate::openbsd::require_sync(self.file.as_fd())?;
+            fs::fsync(&self.file)?;
+        }
         self.verify()
     }
     fn check_io(&self) -> io::Result<()> {
@@ -706,6 +751,10 @@ impl PrivateDir {
     pub(crate) fn check_private(&self) -> Result<()> {
         validate(&self.fd, true, Some(self.id)).map(|_| ())
     }
+    #[cfg(target_os = "openbsd")]
+    pub(crate) fn check_sync_supported(&self) -> Result<()> {
+        crate::openbsd::require_sync(self.fd.as_fd())
+    }
     pub(crate) fn anonymous_temp(&self) -> Result<Option<PrivateFile>> {
         self.check_private()?;
         #[cfg(target_os = "linux")]
@@ -784,7 +833,7 @@ impl PrivateDir {
                 fs::renameat_with(&self.fd, name, &self.fd, target, fs::RenameFlags::NOREPLACE)?;
                 return Ok(());
             }
-            #[cfg(target_os = "netbsd")]
+            #[cfg(any(target_os = "netbsd", target_os = "openbsd"))]
             return Err(Error::UnsupportedPolicy {
                 policy: "atomic create-only publication",
             });
@@ -813,8 +862,12 @@ impl PrivateDir {
         }
         Ok(()) // The last descriptor closes the anonymous inode automatically.
     }
+    /// Sync changes to this directory's entries and revalidate the capability.
+    /// File contents and nested directories require their own sync.
     pub fn sync_all(&self) -> Result<()> {
         self.check_private()?;
+        #[cfg(target_os = "openbsd")]
+        self.check_sync_supported()?;
         fs::fsync(&self.fd)?;
         #[cfg(target_os = "macos")]
         fs::fcntl_fullfsync(&self.fd)?;

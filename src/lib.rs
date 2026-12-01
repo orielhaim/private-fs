@@ -9,6 +9,7 @@
         target_os = "macos",
         target_os = "freebsd",
         target_os = "netbsd",
+        target_os = "openbsd",
         windows
     )
 ))]
@@ -22,6 +23,7 @@ mod error;
         target_os = "macos",
         target_os = "freebsd",
         target_os = "netbsd",
+        target_os = "openbsd",
         windows
     )
 ))]
@@ -35,6 +37,7 @@ mod bsd;
     target_os = "macos",
     target_os = "freebsd",
     target_os = "netbsd",
+    target_os = "openbsd",
     windows,
     test
 ))]
@@ -43,7 +46,8 @@ mod path;
     target_os = "linux",
     target_os = "macos",
     target_os = "freebsd",
-    target_os = "netbsd"
+    target_os = "netbsd",
+    target_os = "openbsd"
 ))]
 mod unix;
 pub use error::{Error, Result};
@@ -51,7 +55,8 @@ pub use error::{Error, Result};
     target_os = "linux",
     target_os = "macos",
     target_os = "freebsd",
-    target_os = "netbsd"
+    target_os = "netbsd",
+    target_os = "openbsd"
 ))]
 pub use unix::{PrivateDir, PrivateFile};
 
@@ -60,6 +65,7 @@ pub use unix::{PrivateDir, PrivateFile};
     target_os = "macos",
     target_os = "freebsd",
     target_os = "netbsd",
+    target_os = "openbsd",
     windows
 )))]
 mod unsupported;
@@ -68,12 +74,15 @@ mod unsupported;
     target_os = "macos",
     target_os = "freebsd",
     target_os = "netbsd",
+    target_os = "openbsd",
     windows
 )))]
 pub use unsupported::{AtomicFile, PrivateDir, PrivateFile};
 
 #[cfg(target_os = "macos")]
 mod macos;
+#[cfg(target_os = "openbsd")]
+mod openbsd;
 #[cfg(windows)]
 mod windows;
 #[cfg(windows)]
@@ -85,7 +94,8 @@ pub enum Durability {
     /// No explicit sync. Visibility is atomic, but power loss may discard it.
     #[default]
     None,
-    /// Sync file data after linking and before publication; no directory sync.
+    /// Sync file data after linking and before publication. Skips directory sync.
+    /// OpenBSD implements file data sync with the same flush as a file sync.
     Data,
     /// Sync file contents/metadata before publication and its directory afterward.
     /// On macOS this also requests F_FULLFSYNC; unsupported flushes are errors.
@@ -96,6 +106,7 @@ pub enum Durability {
     target_os = "macos",
     target_os = "freebsd",
     target_os = "netbsd",
+    target_os = "openbsd",
     windows
 ))]
 mod atomic;
@@ -104,6 +115,7 @@ mod atomic;
     target_os = "macos",
     target_os = "freebsd",
     target_os = "netbsd",
+    target_os = "openbsd",
     windows
 ))]
 pub use atomic::AtomicFile;
@@ -118,6 +130,7 @@ impl PrivateDir {
             target_os = "macos",
             target_os = "freebsd",
             target_os = "netbsd",
+            target_os = "openbsd",
             windows
         ))]
         {
@@ -134,6 +147,7 @@ impl PrivateDir {
             target_os = "macos",
             target_os = "freebsd",
             target_os = "netbsd",
+            target_os = "openbsd",
             windows
         )))]
         {
@@ -152,7 +166,8 @@ pub fn verify(file: &std::fs::File) -> Result<()> {
         target_os = "linux",
         target_os = "macos",
         target_os = "freebsd",
-        target_os = "netbsd"
+        target_os = "netbsd",
+        target_os = "openbsd"
     ))]
     {
         unix::verify_existing(file)
@@ -166,6 +181,7 @@ pub fn verify(file: &std::fs::File) -> Result<()> {
         target_os = "macos",
         target_os = "freebsd",
         target_os = "netbsd",
+        target_os = "openbsd",
         windows
     )))]
     {
@@ -183,7 +199,8 @@ pub fn harden(file: &std::fs::File) -> Result<()> {
         target_os = "linux",
         target_os = "macos",
         target_os = "freebsd",
-        target_os = "netbsd"
+        target_os = "netbsd",
+        target_os = "openbsd"
     ))]
     {
         unix::harden_existing(file)
@@ -197,6 +214,7 @@ pub fn harden(file: &std::fs::File) -> Result<()> {
         target_os = "macos",
         target_os = "freebsd",
         target_os = "netbsd",
+        target_os = "openbsd",
         windows
     )))]
     {

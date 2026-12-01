@@ -60,3 +60,38 @@ The Linux tmpfs run was excluded from persistence comparisons. File and
 parent sync timings do not prove physical power-loss persistence. No native
 macOS timings were collected in this environment. CI still runs the native
 macOS benchmark smoke cases.
+
+## OpenBSD measurements, 2026-12-01
+
+Both amd64 guests used patched releases under QEMU/KVM on WSL and local FFS
+for `/tmp`. The unprivileged benchmark took 30 samples with one operation per
+sample. These medians include guest and storage overhead.
+
+| Operation                 | OpenBSD 7.9 | OpenBSD 8.0 |
+| ------------------------- | ----------: | ----------: |
+| Existing child file       |    6.394 µs |    5.886 µs |
+| Existing-handle verify    |    0.731 µs |    0.747 µs |
+| Stream 64 KiB, `OnDemand` |    32.41 µs |    32.11 µs |
+| Stream 64 KiB, `PerIo`    |    113.5 µs |    107.7 µs |
+| Atomic `None`             |    0.934 ms |    0.793 ms |
+| Atomic `Data`             |    1.350 ms |    0.952 ms |
+| Atomic `Full`             |    1.357 ms |    1.076 ms |
+
+`PerIo` repeats both metadata and mount checks around each read. The
+`OnDemand` benchmark checks at acquisition and at each transaction boundary.
+OpenBSD uses `fsync` for both file flushes. `Full` adds a directory flush
+after publication. Successful sync on MFS is limited to the lifetime of the
+memory-backed filesystem.
+
+Both arm64 guests used QEMU CPU emulation on the same x86-64 host. The
+measurements include that emulation cost.
+
+| Operation | OpenBSD 7.9 arm64 | OpenBSD 8.0 arm64 |
+| --- | ---: | ---: |
+| Existing child file | 428.6 µs | 341.2 µs |
+| Existing-handle verify | 43.19 µs | 41.51 µs |
+| Stream 64 KiB, `OnDemand` | 2.058 ms | 2.005 ms |
+| Stream 64 KiB, `PerIo` | 8.703 ms | 8.133 ms |
+| Atomic `None` | 6.852 ms | 4.831 ms |
+| Atomic `Data` | 7.282 ms | 5.431 ms |
+| Atomic `Full` | 8.686 ms | 5.885 ms |

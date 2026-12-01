@@ -131,14 +131,14 @@ impl PrivateDir {
         AtomicFile::new(self, path.as_ref(), durability, Faults::default())
     }
     /// Stage with explicit atomic destination and persistence policies.
-    /// NetBSD rejects `CreateNew` before creating staging.
+    /// NetBSD and OpenBSD reject `CreateNew` before allocating staging.
     pub fn atomic_with_policy(
         &self,
         path: impl AsRef<Path>,
         durability: Durability,
         policy: Publication,
     ) -> Result<AtomicFile> {
-        #[cfg(target_os = "netbsd")]
+        #[cfg(any(target_os = "netbsd", target_os = "openbsd"))]
         if policy == Publication::CreateNew {
             return Err(Error::UnsupportedPolicy {
                 policy: "atomic create-only publication",
@@ -180,6 +180,10 @@ impl AtomicFile {
         mut faults: Faults,
     ) -> Result<Self> {
         let (parent, target) = dir.atomic_parent(path)?;
+        #[cfg(target_os = "openbsd")]
+        if durability != Durability::None {
+            parent.check_sync_supported()?;
+        }
         #[cfg(test)]
         let named = faults.force_named;
         #[cfg(not(test))]
