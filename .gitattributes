@@ -1,1 +1,2 @@
 src/windows/bindings.rs text eol=lf
+tools/test-*.sh text eol=lf

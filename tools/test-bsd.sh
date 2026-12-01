@@ -2,6 +2,10 @@
 set -eu
 
 os=$(uname -s)
+if [ "$os" = OpenBSD ]; then
+    exec sh "$(dirname "$0")/test-openbsd.sh"
+fi
+
 work=$(mktemp -d /tmp/private-fs-native.XXXXXX)
 mountpoint="$work/fs"
 mkdir "$mountpoint"

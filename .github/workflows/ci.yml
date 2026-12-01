@@ -63,6 +63,50 @@ jobs:
           run: sh tools/test-bsd.sh
         env:
           PROPTEST_CASES: 1024
+  openbsd:
+    strategy:
+      fail-fast: false
+      matrix:
+        release: ["7.9", "8.0"]
+        arch: [x86_64, aarch64]
+    name: OpenBSD ${{ matrix.release }} ${{ matrix.arch }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: patch-date
+        run: date -u '+day=%F' >> "$GITHUB_OUTPUT"
+      - uses: vmactions/openbsd-vm@f1ca8bc8ecc5b6ef7218e5b914836e067e1546d3 # v1.4.9
+        with:
+          release: ${{ matrix.release }}
+          arch: ${{ matrix.arch }}
+          copyback: false
+          # Reboot after applying kernel patches before running the tests.
+          cache-after-prepare: true
+          cache-after-prepare-key-suffix: ${{ steps.patch-date.outputs.day }}-${{ github.run_attempt }}
+          prepare: |
+            set -eu
+            pkg_add rust rust-clippy rust-rustfmt
+            for i in $(seq 1 60); do
+              pgrep -U 0 -qxf '/bin/ksh .*reorder_kernel$' || break
+              sleep 5
+            done
+            syspatch || test "$?" = 2
+            pending=$(syspatch -c)
+            test -z "$pending"
+          envs: PROPTEST_CASES
+          run: |
+            set -eu
+            pending=$(syspatch -c)
+            if [ -n "$pending" ]; then
+              printf 'Pending OpenBSD patches:\n%s\n' "$pending" >&2
+              exit 1
+            fi
+            sh tools/test-bsd.sh
+        env:
+          PROPTEST_CASES: 1024
   netbsd:
     runs-on: ubuntu-latest
     timeout-minutes: 45

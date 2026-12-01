@@ -651,7 +651,7 @@ fn cleanup_after_checkpoint_and_primary_error_are_preserved() {
         assert!(writer.abort().is_err());
         assert!(*hit.borrow());
     }
-    #[cfg(any(target_os = "macos", target_os = "netbsd"))]
+    #[cfg(any(target_os = "macos", target_os = "netbsd", target_os = "openbsd"))]
     {
         let _ = faults;
     }
@@ -895,7 +895,12 @@ fn an_open_reader_survives_replacement_without_partial_contents() {
 }
 #[test]
 fn native_target_names_are_preserved_without_lossy_conversion() {
-    #[cfg(any(target_os = "linux", target_os = "freebsd", target_os = "netbsd"))]
+    #[cfg(any(
+        target_os = "linux",
+        target_os = "freebsd",
+        target_os = "netbsd",
+        target_os = "openbsd"
+    ))]
     let name = {
         use std::os::unix::ffi::OsStringExt;
         OsString::from_vec(vec![b'k', 0xff])

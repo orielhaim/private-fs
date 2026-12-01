@@ -110,8 +110,17 @@ fn round_trip_and_exclusive_creation() {
 #[test]
 fn strict_modes_and_no_implicit_repair() {
     each(|dir, root| {
-        dir.create("key").unwrap();
+        let file = dir.create("key").unwrap();
+        #[cfg(target_os = "openbsd")]
+        fs::fchown(&file, None, Some(rustix::process::getegid())).unwrap();
+        drop(file);
         for mode in [0o644, 0o400, 0o4600, 0o2600, 0o1600] {
+            #[cfg(target_os = "openbsd")]
+            if mode == 0o1600 && !rustix::process::geteuid().is_root() {
+                // The privileged OpenBSD fixture sets this bit before the
+                // unprivileged process exercises the verifier.
+                continue;
+            }
             chmod(&root.join("key"), mode);
             assert!(matches!(
                 dir.open_file("key"),
@@ -126,7 +135,10 @@ fn strict_modes_and_no_implicit_repair() {
                 mode
             );
         }
-        dir.create_dir("nested").unwrap();
+        let nested = dir.create_dir("nested").unwrap();
+        #[cfg(target_os = "openbsd")]
+        fs::fchown(&nested, None, Some(rustix::process::getegid())).unwrap();
+        drop(nested);
         for mode in [0o755, 0o4700, 0o2700, 0o1700] {
             chmod(&root.join("nested"), mode);
             assert!(matches!(

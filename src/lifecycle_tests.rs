@@ -287,15 +287,27 @@ fn explicit_orphan_maintenance_does_not_infer_authority_from_prefix() {
 #[test]
 fn atomic_create_only_preserves_existing_destination() {
     let (_temp, dir) = fixture();
-    #[cfg(target_os = "netbsd")]
+    #[cfg(any(target_os = "netbsd", target_os = "openbsd"))]
     {
         assert!(matches!(
             dir.atomic_with_policy("data", Durability::None, Publication::CreateNew),
             Err(Error::UnsupportedPolicy { .. })
         ));
         assert!(dir.entries().unwrap().is_empty());
+        dir.write_atomic("data", b"old").unwrap();
+        assert!(matches!(
+            dir.atomic_with_policy("data", Durability::Full, Publication::CreateNew),
+            Err(Error::UnsupportedPolicy { .. })
+        ));
+        assert_eq!(dir.entries().unwrap(), ["data"]);
+        let mut contents = Vec::new();
+        dir.open_file("data")
+            .unwrap()
+            .read_to_end(&mut contents)
+            .unwrap();
+        assert_eq!(contents, b"old");
     }
-    #[cfg(not(target_os = "netbsd"))]
+    #[cfg(not(any(target_os = "netbsd", target_os = "openbsd")))]
     {
         let mut writer = dir
             .atomic_with_policy("data", Durability::Full, Publication::CreateNew)

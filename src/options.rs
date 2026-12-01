@@ -3,6 +3,7 @@
     target_os = "macos",
     target_os = "freebsd",
     target_os = "netbsd",
+    target_os = "openbsd",
     windows
 ))]
 use crate::{Error, Result};
@@ -13,7 +14,7 @@ pub enum Publication {
     /// Replace an absent or verified private destination.
     #[default]
     Replace,
-    /// Fail atomically if any destination exists. Unsupported on NetBSD.
+    /// Fail atomically if any destination exists. Unsupported on NetBSD and OpenBSD.
     CreateNew,
 }
 
@@ -65,6 +66,7 @@ impl OpenOptions {
         target_os = "macos",
         target_os = "freebsd",
         target_os = "netbsd",
+        target_os = "openbsd",
         windows
     ))]
     pub(crate) fn validate(self) -> Result<()> {

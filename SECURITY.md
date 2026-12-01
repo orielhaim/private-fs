@@ -1,8 +1,9 @@
 # Security contract
 
 `private-fs` protects application files from other unprivileged principals on
-Linux, macOS, Windows, FreeBSD 15.1+, and NetBSD 11.0+ filesystems that truthfully
-report metadata, enforce native access controls, and honor creation-time mode
+Linux, macOS, Windows, FreeBSD 15.1+, NetBSD 11.0+, and OpenBSD 7.9 or 8.0.
+The filesystem must report metadata truthfully, enforce native access controls,
+and honor creation-time mode
 or security-descriptor requests. It rejects hostile namespace state rather than
 repairing it implicitly. Root/administrator bypass, the kernel, storage firmware,
 process compromise, privileged access-control bypass, and actors sharing the
@@ -52,7 +53,8 @@ Do not give an untrusted same-principal actor write access to a private tree.
   on private Linux directories; hardening restricts the access mask without
   deleting dormant entries. This reasoning applies to POSIX ACLs, not arbitrary
   server-specific access-control models.
-- BSD queries both native ACL capability selectors through `fpathconf` on each
+- FreeBSD and NetBSD query both native ACL capability selectors through
+  `fpathconf` on each
   object. Only explicit 0/1 responses establish no ACL enforcement, POSIX.1e,
   or NFSv4 semantics. Errors and ambiguous reporting fail closed. On ACL-enabled
   filesystems, descriptor ACL inspection must succeed. Access ACLs must be trivial,
@@ -70,7 +72,16 @@ Do not give an untrusted same-principal actor write access to a private tree.
   `funlinkat` rejects escape. That probe does not establish that every unrelated
   security patch is installed; keep the operating system patched.
   NetBSD uses retained descriptors and nofollow component traversal.
-- BSD immutable, append-only, and no-unlink flags do not weaken privacy checks.
+- OpenBSD uses descriptor `fstatfs` to require local `ffs` or `mfs`. OpenBSD
+  FFS1, FFS2, and MFS enforce owner UID and Unix mode bits through UFS vnode
+  operations. A read-only mount can supply private inputs. The kernel rejects
+  writes and metadata changes there. A path can cross a supported mount boundary.
+  Each acquired descriptor must pass the same checks, including ancestors opened
+  during root acquisition. The allowlist excludes remote filesystems, FUSE, FAT,
+  and other filesystem types. The library rejects mounts with `noperm`, which
+  disables ownership and mode enforcement even when metadata appears secure.
+  These checks rely on a trustworthy kernel and filesystem implementation.
+- Immutable and append-only flags, and no-unlink where provided, do not weaken privacy checks.
   The library does not reject harmless flags or clear them implicitly. Native
   write, resize, replace, and removal errors propagate when flags prohibit an operation.
 - Windows validates persistent ACL support and volume plus 128-bit `FILE_ID_INFO`
@@ -103,8 +114,13 @@ Privacy, atomic visibility, and persistence are independent:
 | `Data`     | File data sync before publication; directory entry may be lost        |
 | `Full`     | File contents/metadata sync, publication, then `PrivateDir::sync_all` |
 
-BSD `Data` requests the native file-data sync; `Full` requests file and parent
-`fsync` in publication order. Filesystem sync failures propagate.
+BSD `Data` requests native file-data sync. `Full` requests file and parent
+`fsync` in publication order. OpenBSD's `fdatasync` calls `fsync`, so `Data`
+and `Full` use the same file flush. Only `Full` flushes the directory after
+publication. OpenBSD rejects explicit sync on `async` mounts because FFS can
+defer inode writes even after `fsync`. Use `mount_mfs -o noasync` for file and
+directory sync on MFS. Successful MFS sync is bounded by the lifetime of the
+memory-backed filesystem. Filesystem sync failures propagate.
 
 `PrivateDir::sync_all` synchronizes the retained directory, including namespace
 changes as supported by that filesystem. It does not synchronize file contents,
@@ -131,16 +147,17 @@ I/O error poisons the transaction. `flush` alone does not commit or request dura
 
 Cleanup never deletes a replacement object by stale name. Windows disposes the
 original handle. FreeBSD uses identity-bound `funlinkat` cleanup. Unlinked Linux anonymous staging disappears on close. **Named
-Linux, macOS, and NetBSD staging is retained on abort or pre-publication failure**, even when its
+Linux, macOS, NetBSD, and OpenBSD staging is retained on abort or pre-publication failure**, even when its
 current name still matches: no supported identity-bound compare-and-unlink exists.
 Explicit abort on those platforms reports `UnsupportedFilesystem`; drop preserves
 the primary error. FreeBSD and Windows report native cleanup failures.
 After an ambiguous publication attempt the library does not retry cleanup. Crashes
-can leave private named orphans on every platform; macOS, FreeBSD, and NetBSD always use named staging,
-and Linux may use it when `O_TMPFILE` is unavailable or after materialization.
+can leave private named orphans on every platform. macOS, FreeBSD, NetBSD, and
+OpenBSD always use named staging. Linux may use it when `O_TMPFILE` is unavailable
+or after materialization.
 Successful publication removes the staging name. There is no automatic prefix-based orphan collector. During exclusive maintenance,
 call `entries()`, select known abandoned files using application knowledge, and
-call `remove_file(name, durability)`. On Linux, macOS, and NetBSD, callers must
+call `remove_file(name, durability)`. On Linux, macOS, NetBSD, and OpenBSD, callers must
 exclude concurrent same-principal namespace writers during that maintenance.
 Enumeration alone never proves that a temp is abandoned.
 
@@ -170,7 +187,8 @@ Each enumeration owns an independent scan cursor.
 `remove_file` validates a private regular target and its parent. A missing file is
 `Io(NotFound)`. Windows disposition selects the exact handle and can remain
 pending while other handles exist. FreeBSD `funlinkat` atomically requires the
-entry to refer to the retained file. Linux, macOS, and NetBSD `unlinkat` acts on
+entry to refer to the retained file. On Linux, macOS, NetBSD, and OpenBSD,
+`unlinkat` acts on
 the current name. Identity checks before that syscall detect some replacements
 but do not eliminate the compare/unlink race. Callers coordinate concurrent
 same-principal namespace writers. Other principals cannot write a verified private
@@ -186,8 +204,9 @@ while disposition remains pending.
 `Publication::Replace` validates any existing destination before replacement but
 is not compare-and-swap. `CreateNew` uses native exclusive atomic rename on Linux,
 macOS, FreeBSD, and Windows. A filesystem can reject that optional capability;
-there is no non-atomic emulation. NetBSD rejects this policy before staging because
-it lacks equivalent exclusive rename semantics. `AtomicCommit` reports definite non-publication for known native refusals such as
+NetBSD and OpenBSD reject this policy before staging because they lack equivalent
+exclusive rename semantics. `AtomicCommit` reports definite non-publication for
+known native refusals such as
 an existing create-only target. Unclassified syscall errors remain indeterminate.
 
 Borrowed native descriptors/handles permit interoperability but bypass streaming
@@ -196,14 +215,45 @@ operations, access checks, mutable metadata, and namespace changes. Do not close
 or transfer a borrowed handle. A later `verify` detects only the properties that
 can currently be inspected; it cannot undo disclosure or prove creation history.
 
-Other operating systems and older BSD releases fail closed.
-BSD ACL capability queries must work even on a filesystem with ACLs disabled.
+Other operating systems fail closed. Use fully patched OpenBSD 7.9 or 8.0.
+FreeBSD and NetBSD ACL capability queries must work even with ACLs disabled.
 UFS, NetBSD FFSv2ea, and FreeBSD ZFS are exercised by the native profile script;
 filesystems with unavailable or ambiguous ACL reporting are rejected. Windows volumes without persistent ACLs and
 macOS mounts without ownership enforcement are rejected. Arbitrary network, FUSE,
 and synthetic filesystems are not certified by these metadata checks; use a local
 filesystem whose semantics you trust. The library cannot establish that a server
 or filesystem implementation is truthful merely by querying it.
+
+## OpenBSD pledge and unveil
+
+Acquire or create a `PrivateDir` before activating unveil when ancestors will
+be hidden or unreadable. Unveil the directory with `rwc` for operations that
+create, publish, or remove children, then lock the application's unveil policy.
+Use the retained directory for subsequent operations. Unveil still applies to
+lookups relative to a retained descriptor. Existing file descriptors continue
+to support descriptor-only I/O subject to pledge and native file permissions.
+
+For path-based acquisition after unveil, each component and the starting
+directory must allow the walk's read opens. Start from an explicitly unveiled
+working directory and pass a relative path. Acquisition stops at the first
+failed component, including an ancestor or symlink that unveil hides with
+`ENOENT`. The library never searches deeper for a visible anchor. It leaves
+sandbox activation and policy to the application.
+
+For the full API, pledge `stdio rpath wpath cpath fattr`. Read-only acquisition,
+enumeration, and handle verification need `stdio rpath`. `rpath` covers
+`fstatfs` even for an already-held file. `wpath` covers write opens, `cpath`
+covers namespace changes, and `fattr` covers hardening and normalization when
+umask narrows the creation mode. `stdio` covers I/O, descriptor duplication,
+sync, and the `getentropy` used for random staging names. A missing pledge
+promise can terminate the process. Use unveil `r` for read-only trees and keep
+the required pledge promises for any operation you call.
+
+The umask must leave owner read permission for new directories. If it removes
+owner read access, an unprivileged process can fail to acquire the directory
+it just created. The private directory can remain at the narrower mode.
+The library normalizes permissions only after opening and checking the
+created object's descriptor.
 
 ## Reporting
 

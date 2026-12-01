@@ -1,6 +1,6 @@
 # private-fs
 
-Private filesystem capabilities for Linux, macOS, Windows, FreeBSD and NetBSD
+Private filesystem capabilities for Linux, macOS, Windows, FreeBSD, NetBSD, and OpenBSD
 
 Files and directories are private from creation. Operations stay bound to validated filesystem objects instead of reopening full paths
 
@@ -31,7 +31,8 @@ The crate:
 - rejects symlinks, reparse points, traversal, and namespace escape;
 - uses protected user-only DACLs on Windows;
 - validates macOS extended ACLs and ownership enforcement;
-- verifies BSD POSIX/NFSv4 ACLs and creation inheritance;
+- verifies FreeBSD and NetBSD POSIX/NFSv4 ACLs and creation inheritance;
+- validates OpenBSD ownership and modes on native local FFS and MFS mounts;
 - fails closed when the filesystem cannot provide the required semantics.
 
 Existing objects are never hardened implicitly.
@@ -114,16 +115,26 @@ transaction and does not prove that a deletion occurred. On Windows a removal ca
 stay pending while other handles remain open.
 
 `atomic_with_policy(path, durability, Publication::CreateNew)` fails atomically if
-any destination exists. NetBSD explicitly rejects this optional policy.
+any destination exists. NetBSD and OpenBSD reject this policy before staging.
 
 Linux uses `O_TMPFILE` where available. FreeBSD uses `funlinkat` for identity-bound
-named staging cleanup. Named Linux, macOS, and NetBSD staging files may intentionally remain after failure.
+named staging cleanup. On Linux, macOS, NetBSD, and OpenBSD, an abort or
+pre-publication failure can leave a private named staging file.
 During exclusive maintenance, select known abandoned entries and use `remove_file`.
 The library never deletes files solely because their names match a prefix.
 
 FreeBSD requires the containment fix in 15.1-p1 or later and checks its behavior
 at runtime. Keep every supported OS patched. See the security contract for
 filesystem requirements and platform differences.
+
+OpenBSD targets fully patched 7.9 and 8.0 on amd64 and arm64. If you restrict
+ancestor visibility with unveil, acquire your private directory before applying
+the policy and continue using the retained capability. The security contract
+lists the pledge promises, unveil permissions, and limits.
+[OpenBSD sandbox configuration](SECURITY.md#openbsd-pledge-and-unveil)
+
+OpenBSD rejects `noperm` mounts. Explicit sync requires a mount without
+`async`, including MFS mounted with `-o noasync`.
 
 ## Scope
 
