@@ -34,7 +34,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: ${{ inputs.amd64 && 15 || 35 }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - name: Identify the current OpenBSD patch set
@@ -47,7 +47,7 @@ jobs:
           patches=$(curl --fail --silent --show-error --retry 3 \
             "https://cdn.openbsd.org/pub/OpenBSD/syspatch/$RELEASE/$MACHINE/SHA256.sig" | sha256sum)
           echo "key=${patches%% *}" >> "$GITHUB_OUTPUT"
-      - uses: vmactions/openbsd-vm@f1ca8bc8ecc5b6ef7218e5b914836e067e1546d3 # v1.4.9
+      - uses: vmactions/openbsd-vm@v1
         with:
           release: ${{ matrix.release }}
           arch: ${{ inputs.amd64 && 'x86_64' || 'aarch64' }}
