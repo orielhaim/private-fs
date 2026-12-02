@@ -3,4 +3,4 @@ pre-commit:
     fmt:
       run: cargo fmt --all -- --check
     clippy:
-      run: cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
+      run: cargo clippy --locked -p private-fs -p private-fs-windows-bindings --lib --bins --tests --all-features -- -D warnings

@@ -38,7 +38,7 @@ cleanup() {
 trap cleanup EXIT HUP INT TERM
 mkdir "$mountpoint" "$checkout" "$checkout/tools"
 chmod 755 "$work"
-# Cargo checks that the explicit benchmark target exists when parsing Cargo.toml.
+# Cargo reads every workspace member's manifest, including the benchmark crate.
 cp -R Cargo.toml Cargo.lock README.md src benches "$checkout/"
 cp -R tools/windows-bindings "$checkout/tools/"
 chown -R "$tester" "$checkout"
