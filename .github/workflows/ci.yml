@@ -41,10 +41,10 @@ jobs:
         with:
           toolchain: 1.89.0
           components: clippy
-      - name: Library MSRV, excluding the Rust 1.95 binding-generator tool
-        run: |
-          cargo +1.89.0 clippy --locked -p private-fs --all-targets --all-features -- -D warnings
-          cargo +1.89.0 test --locked -p private-fs --all-features
+      - name: Clippy on the library MSRV
+        run: cargo +1.89.0 clippy --locked -p private-fs --all-targets --all-features -- -D warnings
+      - name: Test the library on its MSRV
+        run: cargo +1.89.0 test --locked -p private-fs --all-features
       - name: Resolve and build a fresh downstream crate on the MSRV
         shell: pwsh
         run: |
@@ -82,10 +82,13 @@ jobs:
           prepare: |
             set -eu
             pkg install -y rust curl
-            installer=$(mktemp)
-            curl --proto '=https' --tlsv1.2 -fsSL https://sh.rustup.rs -o "$installer"
-            sh "$installer" -y --profile minimal --default-toolchain 1.89.0 --component clippy --no-modify-path
-            rm "$installer"
+            installer_dir=$(mktemp -d)
+            installer="$installer_dir/rustup-init"
+            trap 'rm -f "$installer"; rmdir "$installer_dir"' EXIT
+            curl --proto '=https' --tlsv1.2 -fsSL https://static.rust-lang.org/rustup/archive/1.29.3/x86_64-unknown-freebsd/rustup-init -o "$installer"
+            test "$(sha256 -q "$installer")" = 6c2fd1ace77dae186d34ad7b59d848d37d48f447cfc02c60c211e3503dc789cf
+            chmod 700 "$installer"
+            "$installer" -y --profile minimal --default-toolchain 1.89.0 --component clippy --no-modify-path
           envs: PROPTEST_CASES
           run: |
             set -eu
