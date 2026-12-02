@@ -12,6 +12,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - OpenBSD 7.9 and 8.0 support for local FFS and MFS, with native VM profiles
   and application-controlled pledge and unveil interoperability. Atomic
   create-only publication and automatic named staging cleanup are unavailable.
+- `PrivateDir::lock_file` and `try_lock_file` acquire owning shared or exclusive
+  leases on verified private files.
+
+### Changed
+
+- The library now requires Rust 1.89. The Windows binding generator still
+  requires Rust 1.95.
 
 ## [0.2.2] - 2026-12-01
 

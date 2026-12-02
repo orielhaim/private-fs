@@ -5,7 +5,7 @@ use std::{
     path::Path,
 };
 
-fn fixture() -> (tempfile::TempDir, PrivateDir) {
+pub(crate) fn fixture() -> (tempfile::TempDir, PrivateDir) {
     let temp = tempfile::tempdir().unwrap();
     #[cfg(target_os = "macos")]
     assert!(

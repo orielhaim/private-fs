@@ -196,6 +196,10 @@ fn insecure_existing_acls_are_rejected_without_repair() {
     }
     set_acl(&file, &[(&dir.user, FILE_ALL_ACCESS as u32, 0)], false);
     assert!(matches!(file.verify(), Err(Error::InsecureAcl)));
+    assert!(matches!(
+        dir.try_lock_file("key", crate::LockMode::Exclusive),
+        Err(Error::InsecureAcl)
+    ));
     assert!(PrivateDir::open(temp.path().join("private")).is_ok());
 }
 #[test]
@@ -291,6 +295,10 @@ fn junctions_are_rejected_in_every_position() {
     let outside = tempfile::tempdir().unwrap();
     let link = dir.create_dir("junction").unwrap();
     junction(&link, outside.path());
+    assert!(matches!(
+        dir.lock_file("junction/escape", crate::LockMode::Shared),
+        Err(Error::PathRedirect)
+    ));
     assert!(matches!(
         dir.open_file("junction"),
         Err(Error::PathRedirect)

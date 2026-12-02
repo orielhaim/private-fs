@@ -52,7 +52,8 @@ impl Sid {
         Ok(copy)
     }
     pub(super) fn as_ptr(&self) -> PSID {
-        self.0.as_ptr().cast_mut().cast()
+        // Win32 declares these input SIDs as mutable pointers but reads them only.
+        ptr::NonNull::from_ref(&self.0).cast().as_ptr()
     }
 }
 

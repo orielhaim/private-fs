@@ -120,6 +120,9 @@ mod atomic;
 ))]
 pub use atomic::AtomicFile;
 
+mod lease;
+pub use lease::{FileLease, LockMode};
+
 impl PrivateDir {
     /// Create and verify each component through retained private capabilities.
     /// Existing components are never hardened. A later failure can leave earlier

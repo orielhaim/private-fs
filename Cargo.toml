@@ -2,7 +2,7 @@
 name = "private-fs"
 version = "0.2.2"
 edition = "2024"
-rust-version = "1.88"
+rust-version = "1.89"
 description = "Handle-oriented private filesystem capabilities and atomic publication"
 readme = "README.md"
 license = "MIT OR Apache-2.0"

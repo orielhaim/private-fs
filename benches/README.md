@@ -86,12 +86,12 @@ memory-backed filesystem.
 Both arm64 guests used QEMU CPU emulation on the same x86-64 host. The
 measurements include that emulation cost.
 
-| Operation | OpenBSD 7.9 arm64 | OpenBSD 8.0 arm64 |
-| --- | ---: | ---: |
-| Existing child file | 428.6 µs | 341.2 µs |
-| Existing-handle verify | 43.19 µs | 41.51 µs |
-| Stream 64 KiB, `OnDemand` | 2.058 ms | 2.005 ms |
-| Stream 64 KiB, `PerIo` | 8.703 ms | 8.133 ms |
-| Atomic `None` | 6.852 ms | 4.831 ms |
-| Atomic `Data` | 7.282 ms | 5.431 ms |
-| Atomic `Full` | 8.686 ms | 5.885 ms |
+| Operation                 | OpenBSD 7.9 arm64 | OpenBSD 8.0 arm64 |
+| ------------------------- | ----------------: | ----------------: |
+| Existing child file       |          428.6 µs |          341.2 µs |
+| Existing-handle verify    |          43.19 µs |          41.51 µs |
+| Stream 64 KiB, `OnDemand` |          2.058 ms |          2.005 ms |
+| Stream 64 KiB, `PerIo`    |          8.703 ms |          8.133 ms |
+| Atomic `None`             |          6.852 ms |          4.831 ms |
+| Atomic `Data`             |          7.282 ms |          5.431 ms |
+| Atomic `Full`             |          8.686 ms |          5.885 ms |
