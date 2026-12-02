@@ -22,9 +22,14 @@ jobs:
   prepare:
     name: Validate release
     runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: read
     outputs:
       tag: ${{ steps.release.outputs.tag }}
       sha: ${{ steps.release.outputs.sha }}
+      tag-object: ${{ steps.release.outputs.tag-object }}
     steps:
       - name: Validate tag name
         id: tag
@@ -37,13 +42,15 @@ jobs:
           fi
           echo "tag=$RELEASE_TAG" >> "$GITHUB_OUTPUT"
 
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: refs/tags/${{ steps.tag.outputs.tag }}
           fetch-depth: 0
           persist-credentials: false
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc
+        with:
+          toolchain: stable
 
       - name: Verify tag, source, and crate version
         id: release
@@ -65,6 +72,21 @@ jobs:
 
           echo "tag=$RELEASE_TAG" >> "$GITHUB_OUTPUT"
           echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          echo "tag-object=$(git rev-parse --verify "refs/tags/$RELEASE_TAG")" >> "$GITHUB_OUTPUT"
+
+      - name: Require successful CI on the release commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_SHA: ${{ steps.release.outputs.sha }}
+        run: |
+          run=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs" \
+            -X GET -f branch=master -f head_sha="$RELEASE_SHA" -f status=success \
+            --jq '.workflow_runs[] | select(.event == "push" or .event == "workflow_dispatch") | .html_url' )
+          if [[ -z "$run" ]]; then
+            echo "::error::CI must pass on master at $RELEASE_SHA before publishing"
+            exit 1
+          fi
+          printf '%s\n' "$run"
 
       - name: Verify publishable package
         run: cargo package --locked --package private-fs
@@ -73,12 +95,13 @@ jobs:
     name: Publish to crates.io
     needs: prepare
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     environment: publish
     permissions:
       contents: read
       id-token: write
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.prepare.outputs.sha }}
           fetch-depth: 0
@@ -87,15 +110,17 @@ jobs:
       - name: Verify tag has not moved
         env:
           RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
-          EXPECTED_SHA: ${{ needs.prepare.outputs.sha }}
+          EXPECTED_TAG_OBJECT: ${{ needs.prepare.outputs.tag-object }}
         run: |
-          test "$(git rev-parse --verify "refs/tags/${RELEASE_TAG}^{commit}")" = "$EXPECTED_SHA"
+          test "$(git rev-parse --verify "refs/tags/$RELEASE_TAG")" = "$EXPECTED_TAG_OBJECT"
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc
+        with:
+          toolchain: stable
 
       - name: Authenticate with crates.io
         id: auth
-        uses: rust-lang/crates-io-auth-action@v1
+        uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
 
       - name: Publish crate
         run: cargo publish --locked --package private-fs
@@ -106,20 +131,22 @@ jobs:
     name: Create GitHub draft release
     needs: [prepare, publish]
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.prepare.outputs.sha }}
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Verify tag has not moved
         env:
           RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
-          EXPECTED_SHA: ${{ needs.prepare.outputs.sha }}
+          EXPECTED_TAG_OBJECT: ${{ needs.prepare.outputs.tag-object }}
         run: |
-          test "$(git rev-parse --verify "refs/tags/${RELEASE_TAG}^{commit}")" = "$EXPECTED_SHA"
+          test "$(git rev-parse --verify "refs/tags/$RELEASE_TAG")" = "$EXPECTED_TAG_OBJECT"
 
       - name: Create draft release
         env:

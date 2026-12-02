@@ -1,2 +1,3 @@
 src/windows/bindings.rs text eol=lf
 tools/test-*.sh text eol=lf
+tools/install-bsd-rust.sh text eol=lf

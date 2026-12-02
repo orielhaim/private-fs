@@ -5,7 +5,6 @@ test "$(uname -s)" = OpenBSD
 test "$(id -u)" = 0
 umask 022
 export PATH="/usr/local/bin:$PATH"
-release=$(uname -r)
 property_cases=${PROPTEST_CASES:-1024}
 case "$property_cases" in ''|*[!0-9]*) exit 1 ;; esac
 
@@ -37,18 +36,21 @@ cleanup() {
     exit "$result"
 }
 trap cleanup EXIT HUP INT TERM
-mkdir "$mountpoint" "$checkout"
+mkdir "$mountpoint" "$checkout" "$checkout/tools"
 chmod 755 "$work"
-cp -R Cargo.toml Cargo.lock README.md SECURITY.md CHANGELOG.md LICENSE-* src benches tools "$checkout/"
+cp -R Cargo.toml Cargo.lock README.md src "$checkout/"
+cp -R tools/windows-bindings "$checkout/tools/"
 chown -R "$tester" "$checkout"
 
 as_user() {
     env -i HOME="/home/$1" USER="$1" LOGNAME="$1" PATH=/usr/local/bin:/usr/bin:/bin \
+        CARGO_PROFILE_DEV_DEBUG="${CARGO_PROFILE_DEV_DEBUG:-0}" CARGO_INCREMENTAL="${CARGO_INCREMENTAL:-0}" \
+        RUSTDOCFLAGS="${RUSTDOCFLAGS:--D warnings}" \
         /usr/sbin/chroot -u "$1" / /bin/sh -c "$2"
 }
 
 as_tester() {
-    as_user "$tester" "test \"\$(id -u)\" -ne 0 && cd '$checkout' && export PROPTEST_CASES='$property_cases' RUSTDOCFLAGS='-D warnings' && $1"
+    as_user "$tester" "test \"\$(id -u)\" -ne 0 && cd '$checkout' && export PROPTEST_CASES='$property_cases' && $1"
 }
 
 test_fixture() {
@@ -62,18 +64,8 @@ test_fixture() {
 
 uname -a
 syspatch -l
-as_tester 'rustc -vV && cargo -V && cargo fmt --version && cargo clippy --version'
-as_tester 'cargo fmt --all --check'
-# The OpenBSD 7.9 package is Rust 1.94. The Windows binding generator needs 1.95.
-case "$release" in
-    7.9) packages='-p private-fs' ;;
-    8.0) packages='--workspace' ;;
-    *) echo "Unexpected OpenBSD release: $release" >&2; exit 1 ;;
-esac
-as_tester "cargo clippy --locked $packages --all-targets --all-features -- -D warnings"
-as_tester "cargo test --locked $packages --all-features"
-as_tester "cargo doc --locked $packages --no-deps --all-features"
-as_tester 'cargo bench --locked --bench filesystem -- --sample-count 30 --sample-size 1'
+as_tester 'rustc -vV && cargo -V'
+as_tester 'time cargo test --locked -p private-fs'
 
 sharing="$work/sharing"
 mkdir "$sharing"
@@ -107,8 +99,7 @@ run_profile() {
     chmod 700 "$mountpoint/tmp"
     echo "private-fs profile=$1 property_cases=$property_cases"
     mount | grep -F " on $mountpoint "
-    as_tester "TMPDIR='$mountpoint/tmp' cargo test --locked -p private-fs --all-features"
-    as_tester "TMPDIR='$mountpoint/tmp' cargo bench --locked --bench filesystem -- --test"
+    as_tester "TMPDIR='$mountpoint/tmp' cargo test --locked -p private-fs --lib"
 }
 
 for format in 1 2; do

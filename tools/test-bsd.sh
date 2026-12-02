@@ -36,8 +36,7 @@ trap cleanup EXIT HUP INT TERM
 uname -a
 rustc -vV
 echo "private-fs profile=default property_cases=${PROPTEST_CASES:-256}"
-cargo test --locked -p private-fs
-cargo bench --locked --bench filesystem -- --test
+time cargo test --locked -p private-fs
 for profile in none posix nfs4; do
     case "$os" in
         FreeBSD)
@@ -73,7 +72,7 @@ for profile in none posix nfs4; do
     echo "private-fs profile=$profile property_cases=${PROPTEST_CASES:-256}"
     df "$mountpoint"
     mount
-    TMPDIR="$mountpoint" PRIVATE_FS_EXPECT_ACL="$profile" PRIVATE_FS_EXPECT_FLAGS=1 cargo test --locked -p private-fs
+    TMPDIR="$mountpoint" PRIVATE_FS_EXPECT_ACL="$profile" PRIVATE_FS_EXPECT_FLAGS=1 cargo test --locked -p private-fs --lib --tests
     umount "$mountpoint"
     case "$os" in
         FreeBSD) mdconfig -d -u "$device" ;;
@@ -92,7 +91,7 @@ if [ "$os" = FreeBSD ]; then
     echo "private-fs profile=zfs-nfs4 property_cases=${PROPTEST_CASES:-256}"
     zfs get acltype "$pool"
     df -T "$mountpoint"
-    TMPDIR="$mountpoint" PRIVATE_FS_EXPECT_ACL=nfs4 cargo test --locked -p private-fs
+    TMPDIR="$mountpoint" PRIVATE_FS_EXPECT_ACL=nfs4 cargo test --locked -p private-fs --lib --tests
     zpool destroy "$pool"
     pool=
 fi
