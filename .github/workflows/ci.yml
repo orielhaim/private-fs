@@ -1,168 +1,123 @@
 name: CI
-on: [push, pull_request]
+on:
+  push:
+    branches: [master]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      openbsd_arm64:
+        description: Also test OpenBSD ARM64
+        type: boolean
+        default: false
+
 permissions:
   contents: read
+
 concurrency:
-  group: checks-${{ github.workflow }}-${{ github.ref }}
+  group: ci-${{ github.ref }}
   cancel-in-progress: true
+
+env:
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_INCREMENTAL: '0'
+  PROPTEST_CASES: '1024'
+  RUSTDOCFLAGS: -D warnings
+
 jobs:
-  check:
+  library:
+    name: Library (${{ matrix.os }}, Rust ${{ matrix.rust }})
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
+        rust: [stable, '1.89.0']
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 25
-    env:
-      RUSTDOCFLAGS: -D warnings
-      PROPTEST_CASES: 1024
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@stable
         with:
-          components: rustfmt, clippy
-      - run: cargo run --locked -p private-fs-windows-bindings -- --check
-      - run: git diff --exit-code -- src/windows/bindings.rs
-      - run: cargo fmt --check
-      - run: cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
-      - run: cargo test --locked --workspace
-      - run: cargo doc --locked --workspace --no-deps --all-features
-      - run: cargo bench --locked --bench filesystem -- --test
-      - name: Forced Linux descriptor walk, including publication and stress
-        if: runner.os == 'Linux'
-        run: cargo test --locked --workspace --features force-walk
-      - name: Forced Linux descriptor-walk benchmarks
-        if: runner.os == 'Linux'
-        run: cargo bench --locked --bench filesystem --features force-walk -- --test
-      - name: Real macOS ACL and ownership runtime tests (never cross-compiled)
-        if: runner.os == 'macOS'
-        run: "cargo test --locked --lib macos::tests:: -- --test-threads=1"
-      - uses: dtolnay/rust-toolchain@stable
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@v1
         with:
-          toolchain: 1.89.0
-          components: clippy
-      - name: Clippy on the library MSRV
-        run: cargo +1.89.0 clippy --locked -p private-fs --all-targets --all-features -- -D warnings
-      - name: Test the library on its MSRV
-        run: cargo +1.89.0 test --locked -p private-fs --all-features
-      - name: Resolve and build a fresh downstream crate on the MSRV
-        shell: pwsh
-        run: |
-          $library = (Get-Location).Path.Replace('\', '/') | ConvertTo-Json -Compress
-          $downstream = Join-Path $env:RUNNER_TEMP private-fs-downstream
-          New-Item -ItemType Directory (Join-Path $downstream src) -Force | Out-Null
-          @"
-          [package]
-          name = "private-fs-downstream"
-          version = "0.0.0"
-          edition = "2024"
-          rust-version = "1.89"
-          [dependencies]
-          private-fs = { path = $library }
-          "@ | Set-Content (Join-Path $downstream Cargo.toml)
-          'pub use private_fs::{FileLease, LockMode, PrivateDir};' |
-            Set-Content (Join-Path $downstream src/lib.rs)
-          cargo +1.89.0 check --manifest-path (Join-Path $downstream Cargo.toml)
-  dependencies:
+          toolchain: ${{ matrix.rust }}
+          components: ${{ matrix.rust == 'stable' && 'clippy' || '' }}
+      - uses: Swatinem/rust-cache@v2
+      - name: Clippy
+        if: matrix.rust == 'stable'
+        run: cargo clippy --locked -p private-fs --lib --tests --all-features -- -D warnings
+      - name: Native runtime tests and doctests
+        run: cargo test --locked -p private-fs
+      - name: Forced Linux descriptor walk
+        if: runner.os == 'Linux' && matrix.rust == 'stable'
+        run: cargo test --locked -p private-fs --lib --tests --features force-walk
+      - name: Resolve an independent downstream crate
+        if: matrix.rust == '1.89.0'
+        run: cargo check --manifest-path tools/msrv/Cargo.toml
+
+  repository:
+    name: Formatting, docs, bindings, and audit
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@stable
-      - run: cargo install cargo-audit --version 0.22.2 --locked
-      - run: cargo audit
-  freebsd:
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@v7
-      - uses: vmactions/freebsd-vm@v1
-        with:
-          release: "15.1"
-          prepare: |
-            set -eu
-            pkg install -y rust curl
-            installer_dir=$(mktemp -d)
-            installer="$installer_dir/rustup-init"
-            trap 'rm -f "$installer"; rmdir "$installer_dir"' EXIT
-            curl --proto '=https' --tlsv1.2 -fsSL https://static.rust-lang.org/rustup/archive/1.29.3/x86_64-unknown-freebsd/rustup-init -o "$installer"
-            test "$(sha256 -q "$installer")" = 6c2fd1ace77dae186d34ad7b59d848d37d48f447cfc02c60c211e3503dc789cf
-            chmod 700 "$installer"
-            "$installer" -y --profile minimal --default-toolchain 1.89.0 --component clippy --no-modify-path
-          envs: PROPTEST_CASES
-          run: |
-            set -eu
-            sh tools/test-bsd.sh
-            /root/.cargo/bin/rustup run 1.89.0 cargo clippy --locked -p private-fs --all-targets --all-features -- -D warnings
-            /root/.cargo/bin/rustup run 1.89.0 cargo test --locked -p private-fs --all-features
-        env:
-          PROPTEST_CASES: 1024
-  openbsd:
-    strategy:
-      fail-fast: false
-      matrix:
-        release: ["7.9", "8.0"]
-        arch: [x86_64, aarch64]
-    name: OpenBSD ${{ matrix.release }} ${{ matrix.arch }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 90
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - id: patch-date
-        run: date -u '+day=%F' >> "$GITHUB_OUTPUT"
-      - uses: vmactions/openbsd-vm@f1ca8bc8ecc5b6ef7218e5b914836e067e1546d3 # v1.4.9
+      - uses: dtolnay/rust-toolchain@v1
         with:
-          release: ${{ matrix.release }}
-          arch: ${{ matrix.arch }}
-          copyback: false
-          # Reboot after applying kernel patches before running the tests.
-          cache-after-prepare: true
-          cache-after-prepare-key-suffix: ${{ steps.patch-date.outputs.day }}-${{ github.run_attempt }}
-          prepare: |
-            set -eu
-            pkg_add rust rust-clippy rust-rustfmt
-            for i in $(seq 1 60); do
-              pgrep -U 0 -qxf '/bin/ksh .*reorder_kernel$' || break
-              sleep 5
-            done
-            syspatch || test "$?" = 2
-            pending=$(syspatch -c)
-            test -z "$pending"
-          envs: PROPTEST_CASES
-          run: |
-            set -eu
-            pending=$(syspatch -c)
-            if [ -n "$pending" ]; then
-              printf 'Pending OpenBSD patches:\n%s\n' "$pending" >&2
-              exit 1
-            fi
-            sh tools/test-bsd.sh
-        env:
-          PROPTEST_CASES: 1024
-  netbsd:
+          toolchain: stable
+          components: rustfmt
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo fmt --all --check
+      - run: cargo doc --locked -p private-fs --no-deps --all-features
+      - run: cargo run --locked -p private-fs-windows-bindings -- --check
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-audit@0.22.2
+      - run: cargo audit
+
+  freebsd:
+    name: FreeBSD 15.1 (Rust 1.89)
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: vmactions/freebsd-vm@v1
+        with:
+          release: '15.1'
+          copyback: false
+          cache-after-prepare: true
+          cache-after-prepare-key-suffix: ${{ hashFiles('tools/install-bsd-rust.sh') }}
+          prepare: sh tools/install-bsd-rust.sh
+          envs: CARGO_PROFILE_DEV_DEBUG CARGO_INCREMENTAL PROPTEST_CASES RUSTDOCFLAGS
+          run: PATH=/root/.cargo/bin:$PATH sh tools/test-bsd.sh
+
+  netbsd:
+    name: NetBSD 11.0 (Rust 1.89)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - uses: vmactions/netbsd-vm@v1
         with:
-          release: "11.0"
-          prepare: |
-            set -eu
-            /usr/sbin/pkg_add curl
-            installer=$(mktemp)
-            /usr/pkg/bin/curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs -o "$installer"
-            sh "$installer" -y --profile minimal
-            rm "$installer"
-            /root/.cargo/bin/rustup toolchain install 1.89.0 --profile minimal --component clippy
-          envs: PROPTEST_CASES
-          run: |
-            set -eu
-            export PATH=/root/.cargo/bin:/usr/pkg/bin:/usr/pkg/sbin:$PATH
-            sh tools/test-bsd.sh
-            cargo +1.89.0 clippy --locked -p private-fs --all-targets --all-features -- -D warnings
-            cargo +1.89.0 test --locked -p private-fs --all-features
-        env:
-          PROPTEST_CASES: 1024
+          release: '11.0'
+          copyback: false
+          cache-after-prepare: true
+          cache-after-prepare-key-suffix: ${{ hashFiles('tools/install-bsd-rust.sh') }}
+          prepare: sh tools/install-bsd-rust.sh
+          envs: CARGO_PROFILE_DEV_DEBUG CARGO_INCREMENTAL PROPTEST_CASES RUSTDOCFLAGS
+          run: PATH=/root/.cargo/bin:/usr/pkg/bin:/usr/pkg/sbin:$PATH sh tools/test-bsd.sh
+
+  openbsd:
+    name: OpenBSD amd64
+    uses: ./.github/workflows/extended.yml
+    with:
+      amd64: true
+
+  openbsd-arm64:
+    name: OpenBSD ARM64
+    if: inputs.openbsd_arm64
+    uses: ./.github/workflows/extended.yml

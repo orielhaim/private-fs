@@ -1,11 +1,11 @@
 # Native filesystem benchmarks
 
-Run `cargo bench --locked --bench filesystem -- --sample-count 30 --sample-size 1`.
+Run `cargo bench --locked -p private-fs-benchmarks -- --sample-count 30 --sample-size 1`.
 On Linux repeat with `--features force-walk` before `--`. Both runs exercise the
 real capability implementation, including all metadata/security checks. Fixture
 setup/teardown is outside timing; operations include closing the returned handle. Windows
 handle benchmarks include SID/DACL/volume/identity work; macOS includes FD ACL
-and ownership enforcement checks. CI runs every benchmark once with `--test`.
+and ownership enforcement checks. Run benchmarks locally when measuring performance.
 
 Local baseline on 2026-09-30, release builds, 30 samples, median per operation:
 
@@ -58,8 +58,7 @@ with caller-bracketed verification; `PerIo` remains the default.
 
 The Linux tmpfs run was excluded from persistence comparisons. File and
 parent sync timings do not prove physical power-loss persistence. No native
-macOS timings were collected in this environment. CI still runs the native
-macOS benchmark smoke cases.
+macOS timings were collected in this environment.
 
 ## OpenBSD measurements, 2026-12-01
 

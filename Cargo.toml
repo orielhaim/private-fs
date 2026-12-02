@@ -3,13 +3,13 @@ name = "private-fs"
 version = "0.2.2"
 edition = "2024"
 rust-version = "1.89"
+autobenches = false
 description = "Handle-oriented private filesystem capabilities and atomic publication"
 readme = "README.md"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/orielhaim/private-fs"
 include = [
   "src/**",
-  "benches/**",
   "README.md",
   "SECURITY.md",
   "CHANGELOG.md",
@@ -32,14 +32,10 @@ rustix = { version = "1.1", features = ["fs", "process"] }
 [dev-dependencies]
 proptest = { version = "1.12", default-features = false, features = ["std"] }
 tempfile = "3"
-divan = "0.1"
 rstest = { version = "0.27", default-features = false }
 
-[[bench]]
-name = "filesystem"
-harness = false
 [workspace]
-members = ["tools/windows-bindings"]
+members = ["benches", "tools/windows-bindings"]
 resolver = "3"
 
 [target.'cfg(any(target_os = "macos", target_os = "freebsd", target_os = "netbsd", target_os = "openbsd"))'.dependencies]

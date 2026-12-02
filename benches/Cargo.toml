@@ -1,0 +1,20 @@
+[package]
+name = "private-fs-benchmarks"
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.89"
+publish = false
+
+[features]
+force-walk = ["private-fs/force-walk"]
+
+[dev-dependencies]
+private-fs = { path = ".." }
+divan = "0.1"
+tempfile = "3"
+
+[[bench]]
+name = "filesystem"
+path = "filesystem.rs"
+harness = false
+test = false

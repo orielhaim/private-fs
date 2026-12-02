@@ -22,9 +22,14 @@ jobs:
   prepare:
     name: Validate release
     runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: read
     outputs:
       tag: ${{ steps.release.outputs.tag }}
       sha: ${{ steps.release.outputs.sha }}
+      tag-object: ${{ steps.release.outputs.tag-object }}
     steps:
       - name: Validate tag name
         id: tag
@@ -43,7 +48,9 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@v1
+        with:
+          toolchain: stable
 
       - name: Verify tag, source, and crate version
         id: release
@@ -65,6 +72,23 @@ jobs:
 
           echo "tag=$RELEASE_TAG" >> "$GITHUB_OUTPUT"
           echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          echo "tag-object=$(git rev-parse --verify "refs/tags/$RELEASE_TAG")" >> "$GITHUB_OUTPUT"
+
+      - name: Require regular and extended CI on the release commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_SHA: ${{ steps.release.outputs.sha }}
+        run: |
+          for workflow in ci.yml extended.yml; do
+            run=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/$workflow/runs" \
+              -X GET -f branch=master -f head_sha="$RELEASE_SHA" -f status=success \
+              --jq '.workflow_runs[] | select(.event == "push" or .event == "workflow_dispatch") | .html_url')
+            if [[ -z "$run" ]]; then
+              echo "::error::$workflow must pass on master at $RELEASE_SHA before publishing"
+              exit 1
+            fi
+            printf '%s\n' "$run"
+          done
 
       - name: Verify publishable package
         run: cargo package --locked --package private-fs
@@ -73,6 +97,7 @@ jobs:
     name: Publish to crates.io
     needs: prepare
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     environment: publish
     permissions:
       contents: read
@@ -87,11 +112,13 @@ jobs:
       - name: Verify tag has not moved
         env:
           RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
-          EXPECTED_SHA: ${{ needs.prepare.outputs.sha }}
+          EXPECTED_TAG_OBJECT: ${{ needs.prepare.outputs.tag-object }}
         run: |
-          test "$(git rev-parse --verify "refs/tags/${RELEASE_TAG}^{commit}")" = "$EXPECTED_SHA"
+          test "$(git rev-parse --verify "refs/tags/$RELEASE_TAG")" = "$EXPECTED_TAG_OBJECT"
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@v1
+        with:
+          toolchain: stable
 
       - name: Authenticate with crates.io
         id: auth
@@ -106,6 +133,7 @@ jobs:
     name: Create GitHub draft release
     needs: [prepare, publish]
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       contents: write
     steps:
@@ -113,13 +141,14 @@ jobs:
         with:
           ref: ${{ needs.prepare.outputs.sha }}
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Verify tag has not moved
         env:
           RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
-          EXPECTED_SHA: ${{ needs.prepare.outputs.sha }}
+          EXPECTED_TAG_OBJECT: ${{ needs.prepare.outputs.tag-object }}
         run: |
-          test "$(git rev-parse --verify "refs/tags/${RELEASE_TAG}^{commit}")" = "$EXPECTED_SHA"
+          test "$(git rev-parse --verify "refs/tags/$RELEASE_TAG")" = "$EXPECTED_TAG_OBJECT"
 
       - name: Create draft release
         env:
