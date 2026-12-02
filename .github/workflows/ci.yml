@@ -4,6 +4,11 @@ on:
     branches: [master]
   pull_request:
   workflow_dispatch:
+    inputs:
+      openbsd_arm64:
+        description: Also test OpenBSD ARM64
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -107,69 +112,12 @@ jobs:
           run: PATH=/root/.cargo/bin:/usr/pkg/bin:/usr/pkg/sbin:$PATH sh tools/test-bsd.sh
 
   openbsd:
-    name: OpenBSD ${{ matrix.release }} ${{ matrix.arch }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - release: '7.9'
-            arch: x86_64
-            machine: amd64
-            runner: ubuntu-latest
-          - release: '8.0'
-            arch: x86_64
-            machine: amd64
-            runner: ubuntu-latest
-          - release: '7.9'
-            arch: aarch64
-            machine: arm64
-            runner: ubuntu-24.04-arm
-          - release: '8.0'
-            arch: aarch64
-            machine: arm64
-            runner: ubuntu-24.04-arm
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 35
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Identify the current OpenBSD patch set
-        id: patches
-        shell: bash
-        env:
-          RELEASE: ${{ matrix.release }}
-          MACHINE: ${{ matrix.machine }}
-        run: |
-          patches=$(curl --fail --silent --show-error --retry 3 \
-            "https://cdn.openbsd.org/pub/OpenBSD/syspatch/$RELEASE/$MACHINE/SHA256.sig" | sha256sum)
-          echo "key=${patches%% *}" >> "$GITHUB_OUTPUT"
-          uname -m
-          if test -e /dev/kvm; then ls -l /dev/kvm; fi
-      - uses: vmactions/openbsd-vm@f1ca8bc8ecc5b6ef7218e5b914836e067e1546d3 # v1.4.9
-        with:
-          release: ${{ matrix.release }}
-          arch: ${{ matrix.arch }}
-          copyback: false
-          cache-after-prepare: true
-          cache-after-prepare-key-suffix: ${{ steps.patches.outputs.key }}
-          prepare: |
-            set -eu
-            echo https://cdn.openbsd.org/pub/OpenBSD > /etc/installurl
-            pkg_add rust
-            for i in $(seq 1 60); do
-              pgrep -U 0 -qxf '/bin/ksh .*reorder_kernel$' || break
-              sleep 5
-            done
-            syspatch || test "$?" = 2
-            pending=$(syspatch -c)
-            test -z "$pending"
-          envs: CARGO_PROFILE_DEV_DEBUG CARGO_INCREMENTAL PROPTEST_CASES RUSTDOCFLAGS
-          run: |
-            set -eu
-            pending=$(syspatch -c)
-            if [ -n "$pending" ]; then
-              printf 'Pending OpenBSD patches:\n%s\n' "$pending" >&2
-              exit 1
-            fi
-            sh tools/test-openbsd.sh
+    name: OpenBSD amd64
+    uses: ./.github/workflows/extended.yml
+    with:
+      amd64: true
+
+  openbsd-arm64:
+    name: OpenBSD ARM64
+    if: inputs.openbsd_arm64
+    uses: ./.github/workflows/extended.yml

@@ -74,19 +74,21 @@ jobs:
           echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
           echo "tag-object=$(git rev-parse --verify "refs/tags/$RELEASE_TAG")" >> "$GITHUB_OUTPUT"
 
-      - name: Require successful CI on the release commit
+      - name: Require regular and extended CI on the release commit
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_SHA: ${{ steps.release.outputs.sha }}
         run: |
-          run=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs" \
-            -X GET -f branch=master -f head_sha="$RELEASE_SHA" -f status=success \
-            --jq '.workflow_runs[] | select(.event == "push" or .event == "workflow_dispatch") | .html_url' )
-          if [[ -z "$run" ]]; then
-            echo "::error::CI must pass on master at $RELEASE_SHA before publishing"
-            exit 1
-          fi
-          printf '%s\n' "$run"
+          for workflow in ci.yml extended.yml; do
+            run=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/$workflow/runs" \
+              -X GET -f branch=master -f head_sha="$RELEASE_SHA" -f status=success \
+              --jq '.workflow_runs[] | select(.event == "push" or .event == "workflow_dispatch") | .html_url')
+            if [[ -z "$run" ]]; then
+              echo "::error::$workflow must pass on master at $RELEASE_SHA before publishing"
+              exit 1
+            fi
+            printf '%s\n' "$run"
+          done
 
       - name: Verify publishable package
         run: cargo package --locked --package private-fs
